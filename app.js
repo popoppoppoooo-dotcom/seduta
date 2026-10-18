@@ -2,7 +2,7 @@
 // copia automatica su Google Drive (drive.js + drive/Codice.gs), backup completo con "Condividi".
 (function () {
   "use strict";
-  const P = globalThis.PROGRAMMA, M = globalThis.Motore, A = globalThis.Assistente, G = globalThis.Drive;
+  const P = globalThis.PROGRAMMA, M = globalThis.Motore, A = globalThis.Assistente, G = globalThis.Drive, K = globalThis.Catalogo;
   const $ = s => document.querySelector(s);
   const vista = $("#vista");
 
@@ -42,7 +42,8 @@
   // ---------------- stato ----------------
   const S = {
     vista: "oggi", sedute: [], corpo: [], chat: [], imp: {}, bozza: null,
-    alternative: {}, sapere: "", forma: "ok", pront: {}, riepilogo: null, allegati: [], inCorso: null, sotto: null
+    alternative: {}, sapere: "", forma: "ok", pront: {}, riepilogo: null, allegati: [], inCorso: null, sotto: null,
+    zone: [], zoneTesto: "", zoneViste: false, cerca: "" // dolori di oggi (prima di iniziare) e ricerca in Cambia
   };
   const IMP0 = { fornitore: "", modello: "gemini-3.8-flash", chiave: "", modelloOR: "deepseek/deepseek-v4.1-flash", chiaveOR: "", profilo: "", tema: "auto", ultimoBackup: null };
   // valori che restano solo su questo telefono: mai nei backup né su Drive
@@ -205,6 +206,7 @@
       h += `<div class="card"><span class="etich">Come stai oggi? (3 tocchi, facoltativo)</span>
         ${domande.map(([k, t, opz]) => `<div class="tenue3" style="margin-top:8px">${t}</div><div class="rir pront">${opz.map((o, i) => `<button class="${S.pront[k] === i ? "si" : ""}" data-az="pront" data-k="${k}" data-v="${i}">${o}</button>`).join("")}</div>`).join("")}
         <p class="${S.forma === "ok" ? "tenue3" : "avviso"}" style="margin-top:8px">${esito}${S.forma === "rosso" ? " Con febbre o malattia: niente seduta." : ""}</p></div>`;
+      h += cartaDolori(d, pr);
       h += `<span class="etich">Seduta</span><div class="sedute" style="margin-top:6px">${["A", "B", "C", "D"].map(l =>
         `<button data-az="inizia" data-l="${l}" class="${pr.fatte.includes(l) ? "fatta" : ""} ${pr.scelta === l ? "consigliata" : ""}">${l}<small>${pr.fatte.includes(l) ? "fatta" : esc(P.sedute[l].nome.split(" ")[0])}</small></button>`).join("")}</div>`;
       if (pr.scelta) h += `<button class="btn prim largo" style="margin-top:12px;min-height:56px;font-size:18px" data-az="inizia" data-l="${pr.scelta}">Inizia ${pr.scelta} · ${esc(P.sedute[pr.scelta].nome)}</button>`;
@@ -215,6 +217,32 @@
     if (ult) h += `<h2>Ultima seduta</h2><pre class="testo">${esc(M.testoSeduta(P, ult))}</pre>`;
     else if (!S.sedute.length) h += `<div class="card"><b>Primo avvio.</b> Inserisci i carichi da cui partire in <a href="#" data-az="vai" data-v="partenza">Altro → Carichi di partenza</a>, oppure importa il file preparato sul Mac in <a href="#" data-az="vai" data-v="altro">Altro → Importa</a>. Puoi anche iniziare subito: dove manca il carico l'app te lo chiede.</div>`;
     vista.innerHTML = h;
+  }
+
+  // ---- dolori di oggi: zone da non caricare, chieste a ogni seduta ----
+  const doloriOggi = () => [...new Set([...S.zone, ...K.doloriDaTesto(S.zoneTesto)])];
+  const doloriBozza = b => [...new Set([...(b.dolori || []), ...K.doloriDaTesto(b.doloriTesto || "")])];
+  const elencoDolori = ds => ds.map(K.nomeDolore).join(", ");
+  function sceltaZone(sel, testo, az, campo) {
+    return `<div class="rir pront" style="flex-wrap:wrap">${Object.keys(K.ZONE).map(k => `<button class="${sel.includes(k) ? "si" : ""}" data-az="${az}" data-k="${k}">${esc(K.ZONE[k][0])}</button>`).join("")}</div>
+      <input data-campo="${campo}" value="${esc(testo)}" placeholder="Altro: scrivi dove (es. gomito destro, bicipite)" style="margin-top:8px">`;
+  }
+  function cartaDolori(d, pr) {
+    const ds = doloriOggi();
+    let h = `<div class="card"><span class="etich">Dolori o fastidi oggi?</span>${sceltaZone(S.zone, S.zoneTesto, "zona", "zoneTesto")}`;
+    const ult = [...S.sedute].filter(s => !s.iniziale && s.dolori && s.dolori.length && M.giorni(s.data, d) <= 10).sort((a, b) => (a.data < b.data ? 1 : -1))[0];
+    if (!ds.length && ult && !S.zoneViste) h += `<p class="tenue3" style="margin-top:8px">L'ultima volta (${dataBreve(ult.data)}): ${esc(elencoDolori(ult.dolori))}. Ancora? <a href="#" data-az="zoneUltime">Sì</a> · <a href="#" data-az="zoneNo">No, passato</a></p>`;
+    if (ds.length) {
+      const imp = {};
+      for (const l of ["A", "B", "C", "D"]) imp[l] = K.impatto(M.pianoSeduta(P, l, d, sto(), { forma: S.forma }), ds);
+      const sc = pr.scelta, rimaste = ["A", "B", "C", "D"].filter(l => !pr.fatte.includes(l) && l !== sc);
+      const meglio = rimaste.filter(l => imp[l].quota <= 0.15).sort((a, b) => imp[a].quota - imp[b].quota)[0];
+      h += `<p class="tenue3" style="margin-top:8px">Serie che caricano ${esc(elencoDolori(ds))}: ${["A", "B", "C", "D"].map(l => `${l} ${Math.round(imp[l].quota * 100)}%`).join(" · ")}</p>`;
+      if (sc && imp[sc].quota > 0.25 && meglio) h += `<div class="avviso" style="margin-top:6px">${sc} carica molto la zona (${esc(imp[sc].nomi.slice(0, 3).join(", ").toLowerCase())}). Oggi meglio ${meglio}, e ${sc} più avanti in settimana.
+        <button class="btn piccolo prim" style="margin-top:6px" data-az="inizia" data-l="${meglio}">Inizia ${meglio} · ${esc(P.sedute[meglio].nome)}</button></div>`;
+      h += `<p class="tenue3" style="margin-top:6px">All'inizio della seduta ti propongo cosa sostituire o saltare, solo per oggi.</p>`;
+    }
+    return h + `</div>`;
   }
 
   function vSettimana() {
@@ -293,6 +321,7 @@
     const p = M.pianoSeduta(P, l, d, sto(), { conD, forma: S.forma, dueSedute });
     S.bozza = { id: uid(), data: d, sett: w.n, seduta: l, conD, dueSedute, forma: S.forma, inizio: Date.now(), nota: "", ordine: [], esercizi: {}, riscaldamento: p.riscaldamento, nome: p.nome };
     for (const e of p.esercizi) { const v = voceDaPiano(e, w); S.bozza.ordine.push(v.id); S.bozza.esercizi[v.id] = v; }
+    if (doloriOggi().length) Object.assign(S.bozza, { dolori: S.zone.slice(), doloriTesto: S.zoneTesto, adattaAperto: true, adattaScelte: {}, adattaRiemp: [] });
     salvaBozza(); render(); window.scrollTo(0, 0);
   }
   function cambiaConD(conD) {
@@ -304,6 +333,7 @@
       const v = vecchio || voceDaPiano(e, w);
       nuovo.push(v.id); es[v.id] = v;
     }
+    for (const v of Object.values(b.esercizi)) if (v.aggiunto) { nuovo.push(v.id); es[v.id] = v; }
     b.ordine = nuovo; b.esercizi = es; b.conD = conD; salvaBozza(); render();
   }
 
@@ -313,7 +343,9 @@
     const fatteN = Object.values(b.esercizi).reduce((n, v) => n + v.serie.filter(s => s.ok).length, 0);
     const totN = Object.values(b.esercizi).reduce((n, v) => n + (v.saltato ? 0 : v.serie.length), 0);
     let h = `<div class="fila"><h1 class="cresci">${b.seduta} · ${esc(b.nome)}</h1><span class="pill">${fatteN}/${totN}</span></div>
-      <p class="tenue">${dataBreve(b.data)} · settimana ${b.sett}${b.forma === "giu" ? " · giornata no" : b.forma === "rosso" ? " · giornata rossa" : ""}${b.dueSedute ? " · settimana da 2" : ""}${b.modifica ? " · modifica" : ""}</p>
+      <p class="tenue">${dataBreve(b.data)} · settimana ${b.sett}${b.forma === "giu" ? " · giornata no" : b.forma === "rosso" ? " · giornata rossa" : ""}${b.dueSedute ? " · settimana da 2" : ""}${b.modifica ? " · modifica" : ""}${doloriBozza(b).length ? " · dolore: " + esc(elencoDolori(doloriBozza(b))) : ""}
+      ${b.adattaAperto ? "" : ` · <a href="#" data-az="adattaApri">${doloriBozza(b).length ? "cambia" : "Fa male qualcosa?"}</a>`}</p>
+      ${b.adattaAperto ? pannelloDolori(b) : ""}
       <details class="card" style="padding:10px 14px"><summary>Riscaldamento</summary><p style="font-size:14px">${esc(b.riscaldamento)}</p></details>`;
     if (b.seduta === "C") h += `<div class="fila" style="margin:6px 0"><span class="tenue cresci" style="font-size:14px">Questa settimana fai anche D?</span>
       <button class="btn piccolo ${b.conD ? "prim" : ""}" data-az="conD" data-v="1">Sì</button><button class="btn piccolo ${!b.conD ? "prim" : ""}" data-az="conD" data-v="0">No</button></div>`;
@@ -323,6 +355,83 @@
       <div class="fila" style="margin-top:10px"><button class="btn piccolo cresci" data-az="annulla">Annulla seduta</button></div>`;
     vista.innerHTML = h;
   }
+  // Esercizi da adattare al dolore: per ognuno sostituisci, salta o tieni; poi esercizi per
+  // recuperare il volume perso, scelti tra i muscoli rimasti indietro nella settimana.
+  function contestoSostituti(b) {
+    const conStoria = new Set();
+    for (const s of sto()) if (s.data < b.data) for (const id of Object.keys(s.esercizi || {})) conStoria.add(id);
+    return {
+      curatiDi: v => new Set(altPer(v).map(a => (K.di(a.id) || {}).chiave).filter(Boolean)),
+      conStoria: e => [e.id, ...e.ids].some(id => conStoria.has(id)),
+      esclusi: new Set(b.ordine.map(id => (K.di(id) || {}).chiave).filter(Boolean))
+    };
+  }
+  function vociBozza(b) {
+    return b.ordine.map(id => b.esercizi[id]).map(v => ({ id: v.id, alPostoDi: v.alPostoDi, nome: v.nome, serie: v.serie.length, iniziato: v.serie.some(s => s.ok), saltato: v.saltato }));
+  }
+  function proposteDolore(b) {
+    const ds = doloriBozza(b), ctx = contestoSostituti(b);
+    const prop = K.propostaDolore(vociBozza(b).filter(v => !v.saltato), ds, ctx);
+    for (const p of prop) if (b.adattaScelte[p.id] && (["salta", "tieni"].includes(b.adattaScelte[p.id]) || p.opzioni.some(o => o.e.chiave === b.adattaScelte[p.id]))) p.scelta = b.adattaScelte[p.id];
+    // volume della settimana dopo le scelte: le serie saltate mancano, i sostituti contano
+    const oggiEs = vociBozza(b).filter(v => !v.saltato).map(v => {
+      const p = prop.find(x => x.id === v.id);
+      if (!p || p.scelta === "tieni") return { id: v.id, serie: v.serie };
+      return p.scelta === "salta" ? null : { id: "cat." + p.scelta, serie: v.serie };
+    }).filter(Boolean);
+    const vol = K.volumeSettimana(P, M, sto(), b.data, oggiEs, b.seduta);
+    const esclusi = new Set([...ctx.esclusi, ...prop.map(p => p.scelta)]);
+    const riemp = prop.some(p => p.scelta === "salta") ? K.riempitivi(ds, Object.assign({}, ctx, { esclusi, mancano: vol ? vol.mancano : {} })) : [];
+    return { ds, prop, vol, riemp };
+  }
+  function pannelloDolori(b) {
+    const { ds, prop, vol, riemp } = proposteDolore(b);
+    let h = `<div class="card" style="border:2px solid var(--warn)"><b>Dolore oggi: adatto la seduta</b>
+      <p class="tenue3">Vale solo per oggi: il programma non cambia.</p>${sceltaZone(b.dolori || [], b.doloriTesto || "", "zonaSed", "doloriTestoSed")}`;
+    if (!ds.length) h += `<p class="tenue3" style="margin-top:8px">Scegli una zona o scrivi dove fa male.</p>`;
+    else if (!prop.length) h += `<p style="margin-top:8px">Nessun esercizio ancora da fare carica ${esc(elencoDolori(ds))}. Se qualcosa fa male lo stesso, usa Cambia o Salta.</p>`;
+    else {
+      h += `<p style="margin-top:8px;font-size:14px">Questi caricano ${esc(elencoDolori(ds))}:</p>`;
+      for (const p of prop) {
+        h += `<div style="margin:8px 0"><div><b>${esc(p.nome)}</b> <span class="tenue3">· ${p.serie} serie · ${p.livello === 2 ? "carica molto" : "carica un po'"}</span></div>
+          <select data-campo="adattaScelta" data-id="${esc(p.id)}" style="margin-top:4px">
+            ${p.opzioni.map(o => `<option value="${esc(o.e.chiave)}" ${p.scelta === o.e.chiave ? "selected" : ""}>Sostituisci: ${esc(o.e.nome)}${o.rischio ? " (tocca un po' la zona)" : ""}</option>`).join("")}
+            <option value="salta" ${p.scelta === "salta" ? "selected" : ""}>Salta</option>
+            <option value="tieni" ${p.scelta === "tieni" ? "selected" : ""}>Tieni (leggero, fermati se fa male)</option>
+          </select></div>`;
+      }
+      if (riemp.length) h += `<p style="margin-top:10px;font-size:14px">Per recuperare le serie saltate (muscoli indietro nella settimana):</p>` + riemp.map(r =>
+        `<label class="fila" style="margin:4px 0;font-size:14px"><input type="checkbox" data-campo="adattaRiemp" data-k="${esc(r.e.chiave)}" ${b.adattaRiemp.includes(r.e.chiave) ? "checked" : ""} style="width:auto">
+          <span>${esc(r.e.nome)} · ${r.serie} serie <span class="tenue3">(${esc(K.MUSCOLI[r.muscolo][0].toLowerCase())}${r.mancano ? `, ne mancano ${r.mancano}` : ", prioritario"})</span></span></label>`).join("");
+      if (vol) {
+        const toccati = [...new Set(prop.flatMap(p => (K.di(p.id) || { primari: [] }).primari))].filter(m => vol.programma[m]);
+        if (toccati.length) h += `<details class="tenue3" style="margin-top:8px"><summary>Settimana per muscolo (serie)</summary>${toccati.map(m => {
+          const r = x => Math.round(x[m] || 0);
+          return `<div>${esc(K.MUSCOLI[m][0])}: fatte ${r(vol.fatte)} + oggi ${r(vol.oggi)} + in programma ${r(vol.previste)} su ${r(vol.programma)}${vol.mancano[m] ? ` · mancano ${vol.mancano[m]}` : ""}</div>`;
+        }).join("")}<div style="margin-top:4px">Fatte = sedute di questa settimana; in programma = sedute A, B, C non ancora fatte.</div></details>`;
+      }
+    }
+    h += `<div class="fila" style="margin-top:10px">${prop.length ? `<button class="btn prim cresci" data-az="adattaApplica">Applica</button>` : ""}<button class="btn cresci" data-az="adattaChiudi">${prop.length ? "Lascia com'è" : "Chiudi"}</button></div></div>`;
+    return h;
+  }
+  function applicaDolore() {
+    const b = S.bozza, { ds, prop, riemp } = proposteDolore(b);
+    const nome = elencoDolori(ds);
+    let n = 0;
+    for (const p of prop) {
+      if (p.scelta === "tieni") continue;
+      if (p.scelta === "salta") { const v = b.esercizi[p.id]; v.saltato = true; v.motivo = `Saltato oggi per il dolore (${nome}). ` + v.motivo; n++; continue; }
+      scegliAlternativa(p.id, null, null, p.scelta, true);
+      const v = Object.values(b.esercizi).find(x => x.id === "cat." + p.scelta || (K.di(x.id) || {}).chiave === p.scelta);
+      if (v) v.motivo = `Oggi per il dolore (${nome}). ` + v.motivo;
+      n++;
+    }
+    for (const r of riemp.filter(r => b.adattaRiemp.includes(r.e.chiave))) { aggiungiDaCatalogo(r.e, r.serie, `Aggiunto oggi per recuperare le serie di ${K.MUSCOLI[r.muscolo][0].toLowerCase()} perse per il dolore.`); n++; }
+    b.adattaAperto = false; b.adattato = true;
+    salvaBozza(); render(); window.scrollTo(0, 0);
+    toast(n ? `Seduta adattata: ${n} ${n === 1 ? "modifica" : "modifiche"}.` : "Nessuna modifica.");
+  }
+
   function cartaEsercizio(v) {
     const fatte = v.serie.filter(s => s.ok).length;
     const chiuso = v.saltato || (fatte === v.serie.length && fatte > 0);
@@ -333,6 +442,7 @@
       <div class="es-testa"><span class="es-num">${esc(v.n || "")}</span><span class="es-nome">${esc(v.nome)}${v.perLato ? ' <small class="tenue3">per lato</small>' : ""}</span></div>
       <div class="es-piano">${v.test ? '<span class="pill">test</span> ' : ""}${rip}${peso}${rir ? " · " + rir : ""}</div>`;
     if (v.alPostoDi) h += `<div class="es-motivo">Al posto di ${esc(nomeDi(v.alPostoDi))}.</div>`;
+    if (v.aggiunto) h += `<div class="es-motivo">Aggiunto solo per oggi. <a href="#" data-az="togliAggiunto" data-id="${esc(v.id)}">Togli</a></div>`;
     if (v.motivo) h += `<div class="es-motivo">${esc(v.motivo)}</div>`;
     if (v.ultima) h += `<div class="es-ultima">Ultima volta ${esc(v.ultima)}</div>`;
     if (v.lift) {
@@ -365,7 +475,7 @@
       ${v.serie.length > 1 ? `<button class="btn" data-az="menoSerie" data-id="${esc(v.id)}">− serie</button>` : ""}
       ${v.tipo === "bilanciere" || v.tipo === "trazioni" ? `<button class="btn ${v.tecnica ? "attivo" : ""}" data-az="tecnica" data-id="${esc(v.id)}">${v.tipo === "trazioni" ? "ROM peggiorato" : "Tecnica peggiorata"}</button>` : ""}
       ${v.tipo === "bilanciere" ? `<button class="btn ${v.dolore ? "attivo" : ""}" data-az="dolore" data-id="${esc(v.id)}">Dolore</button>` : ""}
-      ${alt.length || v.alPostoDi ? `<button class="btn" data-az="cambia" data-id="${esc(v.id)}">Cambia</button>` : ""}
+      <button class="btn" data-az="cambia" data-id="${esc(v.id)}">Cambia</button>
       <button class="btn" data-az="salta" data-id="${esc(v.id)}">Salta</button>
       <button class="btn" data-az="info" data-id="${esc(v.id)}">Info</button></div>`;
     if (S.sotto && S.sotto.id === v.id) h += sottopannello(v, alt);
@@ -432,35 +542,111 @@
       h += `<button class="btn piccolo largo" style="margin-top:8px;justify-content:flex-start;text-align:left;min-height:48px" data-az="scegliAlt" data-id="${esc(v.id)}" data-alt="${esc(a.id)}">
         <span><b>${esc(a.nome)}</b>${a.quando === "dolore" ? " · se fa male" : a.quando === "occupato" ? " · se occupato" : ""}<br><small>${esc(a.nota || "")}</small></span></button>`;
     }
-    h += `<div class="fila" style="margin-top:8px"><input class="cresci" id="altLibero" placeholder="Altro esercizio (scrivi il nome)" style="flex:1"><button class="btn piccolo" data-az="altLibero" data-id="${esc(v.id)}">Usa</button></div></div>`;
+    h += `<label class="etich" for="cercaEs" style="display:block;margin-top:12px">Tutti gli esercizi</label>
+      <input id="cercaEs" data-id="${esc(v.id)}" value="${esc(S.cerca)}" placeholder="Cerca: nome, muscolo o attrezzo (es. spalle, cavi)" autocomplete="off">
+      <div class="rir pront" style="flex-wrap:wrap;margin-top:6px">${["petto", "schiena", "spalle", "bicipiti", "tricipiti", "gambe", "glutei", "addome"].map(q => `<button class="${S.cerca === q ? "si" : ""}" data-az="cercaChip" data-id="${esc(v.id)}" data-q="${q}">${q}</button>`).join("")}</div>
+      <div id="risCerca" style="max-height:55vh;overflow-y:auto;margin-top:6px">${risultatiCerca(v)}</div></div>`;
     return h;
   }
-  function scegliAlternativa(idVoce, altId, nomeLibero) {
+  // ultimo record per ogni id dello storico, per mostrare "ultima volta" nei risultati
+  function ultimiPerId(prima) {
+    const m = new Map();
+    for (const s of sto()) if (s.data < prima) for (const [id, es] of Object.entries(s.esercizi || {})) { const u = m.get(id); if ((!u || u.data < s.data) && M.fatte(es).length) m.set(id, Object.assign({ data: s.data }, es)); }
+    return m;
+  }
+  function risultatiCerca(v) {
+    const b = S.bozza, orig = K.di(v.alPostoDi || v.id), ds = doloriBozza(b);
+    const ctx = contestoSostituti(b);
+    const base = K.tutti().filter(e => !ctx.esclusi.has(e.chiave) && (e.tipo !== "s" || (orig && orig.tipo === "s")));
+    const q = S.cerca.trim();
+    let lista, parziale = false;
+    if (q) ({ risultati: lista, parziale } = K.cerca(q, { lista: base }));
+    else {
+      const ord = K.sostituti(orig, Object.assign({}, ctx, { curati: ctx.curatiDi(v), dolori: [] })).map(o => o.e);
+      lista = ord.filter(e => base.includes(e));
+    }
+    // quelli che caricano molto la zona dolente vanno in fondo
+    if (ds.length) lista = lista.filter(e => K.rischio(e, ds) < 2).concat(lista.filter(e => K.rischio(e, ds) >= 2));
+    const ult = ultimiPerId(b.data);
+    let h = parziale ? `<p class="tenue3">Nessun esercizio con tutte le parole: i più vicini.</p>` : !q ? `<p class="tenue3">Prima quelli per lo stesso muscolo.</p>` : "";
+    h += lista.slice(0, 80).map(e => {
+      const u = [e.id, ...e.ids].map(id => ult.get(id)).filter(Boolean).sort((a, c) => (a.data < c.data ? 1 : -1))[0];
+      const r = K.rischio(e, ds);
+      const muscoli = e.primari.map(m => K.MUSCOLI[m][0]).join(", ");
+      return `<button class="btn piccolo largo" style="margin-top:6px;justify-content:flex-start;text-align:left;min-height:48px" data-az="scegliCat" data-id="${esc(v.id)}" data-k="${esc(e.chiave)}">
+        <span><b>${esc(e.nome)}</b>${r ? ` <span style="color:var(--warn)">⚠ ${r === 2 ? "carica" : "tocca"} ${esc(elencoDolori(ds.filter(d => K.rischio(e, [d]))))}</span>` : ""}<br><small>${esc(muscoli)}${u ? ` · ultima ${dataBreve(u.data)}: ${esc(M.fatte(u).map(M.fmtSerie).slice(0, 3).join(", "))}` : ""}</small></span></button>`;
+    }).join("");
+    if (!lista.length) h += `<p class="tenue3">Nessun esercizio trovato.</p>`;
+    if (q) h += `<button class="btn piccolo largo" style="margin-top:8px" data-az="altLibero" data-id="${esc(v.id)}">Usa «${esc(q)}» come esercizio nuovo</button>`;
+    return h;
+  }
+  // da una riga del catalogo all'alternativa per il motore: id con cui si salva (quello
+  // dell'alternativa se esiste già, altrimenti "cat.*"), id da cui ritrovare i carichi
+  // Primo carico se l'esercizio non è mai stato fatto: dall'esercizio parente (es. spinta a 75° ≈
+  // military seduto), se ha uno storico; altrimenti dal carico di partenza del programma.
+  function altDaCatalogo(e) {
+    let kgBase = null;
+    const rif = e.rif && K.tutti().find(x => x.chiave === e.rif.chiave);
+    const u = rif && M.storia(sto(), [rif.id, ...rif.ids], S.bozza ? S.bozza.data : oggi()).find(x => !x.deload && M.kgDi(x));
+    if (u) kgBase = { kg: Math.round(M.kgDi(u) * e.rif.fattore / e.inc) * e.inc, range: u.range || rif.range, da: rif.nome.toLowerCase() };
+    const prog = e.ids.map(defDi).find(d => d && d.tipo === "accessorio" && d.kg != null);
+    if (!kgBase && prog) kgBase = { kg: prog.kg, range: prog.range };
+    return { id: e.ids.find(id => id.startsWith("alt.")) || e.id, nome: e.nome, inc: e.inc, nota: "", storiaIds: [e.id, ...e.ids], rangeSensato: e.range, kgBase,
+      corpo: e.tipo !== "k", esplosivo: e.tipo === "s", zavorrabile: e.tipo === "c" && e.inc > 0, perLato: e.perLato };
+  }
+  // corpo libero: il campo dei kg solo se zavorrabile o già zavorrato; i salti come i salti
+  function tipoDaAlt(nv, alt, kgP) {
+    if (alt.esplosivo) { nv.tipo = "salti"; nv.mostraKg = false; }
+    else if (alt.corpo && !kgP && !alt.zavorrabile) { nv.tipo = "corpo"; nv.mostraKg = false; }
+    if (!nv.mostraKg) nv.serie.forEach(s => { s.kg = null; });
+  }
+  function aggiungiDaCatalogo(e, serie, motivo) {
+    const b = S.bozza, w = M.settimanaDi(P, b.data);
+    const alt = altDaCatalogo(e);
+    const defO = { id: alt.id, n: "+", nome: e.nome, tipo: "accessorio", serie, range: e.range.slice(), inc: alt.inc || 2.5 };
+    const p = M.pianoAlternativa(P, defO, alt, b.data, sto(), b.data);
+    const u = M.storia(sto(), alt.storiaIds, b.data)[0];
+    const nv = voceDaPiano(Object.assign(p, { ultima: u || null }), w);
+    Object.assign(nv, { alPostoDi: null, aggiunto: true, perLato: e.perLato, motivo: motivo + " " + nv.motivo });
+    nv.serie.forEach(s => { s.kg = p.kg; });
+    tipoDaAlt(nv, alt, p.kg);
+    if (b.esercizi[nv.id]) return;
+    b.ordine.push(nv.id); b.esercizi[nv.id] = nv;
+  }
+  function scegliAlternativa(idVoce, altId, nomeLibero, catChiave, silenzioso) {
     const b = S.bozza, v = b.esercizi[idVoce];
     const origId = v.alPostoDi || v.id;
     const defO = defDi(origId) || { id: origId, nome: v.nome, tipo: "accessorio", inc: v.inc || 2.5, serie: v.serie.length, range: v.range || [8, 12] };
     const w = M.settimanaDi(P, b.data);
     let nv;
-    if (!altId && !nomeLibero) {
+    if (!altId && !nomeLibero && !catChiave) {
       const p = M.pianoSeduta(P, b.seduta, b.data, sto(), { conD: b.conD, forma: b.forma, dueSedute: b.dueSedute });
       const e = p.esercizi.find(x => x.def.id === origId);
       nv = voceDaPiano(e, w);
     } else {
-      const alt = nomeLibero
-        ? { id: "alt.libero." + nomeLibero.toLowerCase().normalize("NFD").replace(/[^a-z0-9]+/g, "_").slice(0, 30), nome: nomeLibero, inc: defO.inc || 2.5, nota: "" }
-        : altPer(v).find(a => a.id === altId);
+      let alt;
+      if (catChiave) alt = altDaCatalogo(K.tutti().find(x => x.chiave === catChiave));
+      else if (nomeLibero) alt = { id: "alt.libero." + nomeLibero.toLowerCase().normalize("NFD").replace(/[^a-z0-9]+/g, "_").slice(0, 30), nome: nomeLibero, inc: defO.inc || 2.5, nota: "" };
+      else {
+        const a = altPer(v).find(x => x.id === altId), ce = a && K.di(a.id);
+        // alternativa del coach: nome e nota suoi, carichi anche dagli altri id dello stesso esercizio
+        alt = a && ce ? Object.assign(altDaCatalogo(ce), { id: a.id, nome: a.nome, nota: a.nota || "", kgDa: a.kgDa, inc: a.inc || ce.inc }) : a;
+      }
       if (!alt) return;
       const e = M.pianoAlternativa(P, defO, alt, b.data, sto(), b.data);
       const pOrig = M.adattaForma({ settimana: w, esercizi: [e] }, b.forma).esercizi[0];
-      const u = M.storia(sto(), [alt.id], b.data)[0];
+      const u = M.storia(sto(), alt.storiaIds || [alt.id], b.data)[0];
       nv = voceDaPiano(Object.assign(pOrig, { ultima: u || null }), w);
       nv.alPostoDi = origId;
       nv.mostraKg = true;
+      if (alt.perLato != null) nv.perLato = alt.perLato;
       nv.serie.forEach(s => { s.kg = e.kg; });
+      tipoDaAlt(nv, alt, e.kg);
     }
     const i = b.ordine.indexOf(idVoce);
     delete b.esercizi[idVoce];
     b.ordine[i] = nv.id; b.esercizi[nv.id] = nv;
+    if (silenzioso) return;
     S.sotto = null; salvaBozza(); render();
     const el = document.getElementById("es-" + nv.id); el && el.scrollIntoView({ block: "start" });
   }
@@ -469,7 +655,8 @@
     const b = S.bozza;
     const nonConf = Object.values(b.esercizi).reduce((n, v) => n + (v.saltato ? 0 : v.serie.filter(s => !s.ok).length), 0);
     if (nonConf && !confirm(`${nonConf} serie non confermate: verranno ignorate. Chiudo la seduta?`)) return;
-    const rec = { id: b.id, data: b.data, sett: b.sett, seduta: b.seduta, conD: b.conD, dueSedute: b.dueSedute || undefined, forma: b.forma, nota: b.nota, durataMin: b.modifica ? b.durataMin : Math.round((Date.now() - b.inizio) / 60000), esercizi: {} };
+    const dolori = doloriBozza(b);
+    const rec = { id: b.id, data: b.data, sett: b.sett, seduta: b.seduta, conD: b.conD, dueSedute: b.dueSedute || undefined, forma: b.forma, dolori: dolori.length ? dolori : undefined, nota: b.nota, durataMin: b.modifica ? b.durataMin : Math.round((Date.now() - b.inizio) / 60000), esercizi: {} };
     for (const id of b.ordine) {
       const v = b.esercizi[id];
       const serie = v.serie.filter(s => s.ok).map(s => {
@@ -479,12 +666,12 @@
         return x;
       });
       if (!serie.length && !v.saltato) continue;
-      rec.esercizi[id] = { nome: v.nome, range: v.range, ripTarget: v.ripTarget, kgPiano: v.kgPiano, deload: v.deload, tecnica: v.tecnica, dolore: v.dolore || undefined, saltato: v.saltato, nota: v.notaUtente || undefined, alPostoDi: v.alPostoDi || undefined, test: v.test || undefined, serie };
+      rec.esercizi[id] = { nome: v.nome, range: v.range, ripTarget: v.ripTarget, kgPiano: v.kgPiano, deload: v.deload, tecnica: v.tecnica, dolore: v.dolore || undefined, saltato: v.saltato, nota: v.notaUtente || undefined, alPostoDi: v.alPostoDi || undefined, aggiunto: v.aggiunto || undefined, test: v.test || undefined, serie };
     }
     await DB.metti("sedute", rec);
     S.sedute = S.sedute.filter(s => s.id !== rec.id).concat(rec);
     S.bozza = null; await DB.kvMetti("bozza", null);
-    S.riepilogo = rec.id; S.forma = "ok"; S.pront = {};
+    S.riepilogo = rec.id; S.forma = "ok"; S.pront = {}; S.zone = []; S.zoneTesto = ""; S.zoneViste = false;
     await segnaDrive({ cambiata: rec.id });
     vibra(); render(); window.scrollTo(0, 0);
     sincronizzaDrive();
@@ -1002,10 +1189,20 @@
       case "tecnica": v.tecnica = !v.tecnica; salvaBozza(); return render();
       case "dolore": v.dolore = !v.dolore; if (v.dolore) toast("Segnato. Dolore sopra 3 su 10: chiudi l'esercizio qui."); salvaBozza(); return render();
       case "salta": v.saltato = !v.saltato; salvaBozza(); return render();
-      case "cambia": S.sotto = S.sotto && S.sotto.id === v.id && S.sotto.tipo === "cambia" ? null : { id: v.id, tipo: "cambia" }; return render();
+      case "cambia": S.cerca = ""; S.sotto = S.sotto && S.sotto.id === v.id && S.sotto.tipo === "cambia" ? null : { id: v.id, tipo: "cambia" }; return render();
+      case "cercaChip": { S.cerca = S.cerca === el.dataset.q ? "" : el.dataset.q; const inp = $("#cercaEs"); if (inp) inp.value = S.cerca; $("#risCerca").innerHTML = risultatiCerca(v); for (const c of document.querySelectorAll('[data-az="cercaChip"]')) c.classList.toggle("si", c.dataset.q === S.cerca); return; }
+      case "scegliCat": return scegliAlternativa(el.dataset.id, null, null, el.dataset.k);
+      case "togliAggiunto": b.ordine = b.ordine.filter(x => x !== v.id); delete b.esercizi[v.id]; salvaBozza(); return render();
+      case "zona": { const k = el.dataset.k; S.zone = S.zone.includes(k) ? S.zone.filter(x => x !== k) : S.zone.concat(k); return render(); }
+      case "zoneUltime": { const u = [...S.sedute].filter(s => s.dolori && s.dolori.length).sort((a, c) => (a.data < c.data ? 1 : -1))[0]; S.zone = u.dolori.filter(d => K.ZONE[d]); S.zoneTesto = u.dolori.filter(d => !K.ZONE[d]).map(K.nomeDolore).join(" "); return render(); }
+      case "zoneNo": S.zoneViste = true; return render();
+      case "zonaSed": { const k = el.dataset.k, z = b.dolori || []; b.dolori = z.includes(k) ? z.filter(x => x !== k) : z.concat(k); salvaBozza(); return render(); }
+      case "adattaApri": Object.assign(b, { adattaAperto: true, adattaScelte: b.adattaScelte || {}, adattaRiemp: b.adattaRiemp || [], dolori: b.dolori || [] }); salvaBozza(); render(); return window.scrollTo(0, 0);
+      case "adattaChiudi": b.adattaAperto = false; salvaBozza(); return render();
+      case "adattaApplica": return applicaDolore();
       case "info": S.sotto = S.sotto && S.sotto.id === v.id && S.sotto.tipo === "info" ? null : { id: v.id, tipo: "info" }; return render();
       case "scegliAlt": return scegliAlternativa(el.dataset.id, el.dataset.alt || null, null);
-      case "altLibero": { const n = ($("#altLibero").value || "").trim(); if (!n) return toast("Scrivi il nome dell'esercizio."); return scegliAlternativa(el.dataset.id, null, n); }
+      case "altLibero": { const n = S.cerca.trim(); if (!n) return toast("Scrivi il nome dell'esercizio."); return scegliAlternativa(el.dataset.id, null, n); }
       case "chiediCoach": S.bozzaDomanda = `Come si esegue bene ${v.nome}? Punti chiave, errori comuni e come capire il RIR.`; return vai("coach");
       case "fine": return fineSeduta();
       case "annulla":
@@ -1073,11 +1270,17 @@
   document.addEventListener("input", ev => {
     const el = ev.target;
     if (el.id === "domanda") { S.bozzaDomanda = el.value; el.style.height = "auto"; el.style.height = Math.min(140, el.scrollHeight) + "px"; }
+    // ricerca esercizi: si aggiorna solo la lista, così la tastiera resta aperta
+    if (el.id === "cercaEs" && S.bozza) { S.cerca = el.value; const v = S.bozza.esercizi[el.dataset.id], r = $("#risCerca"); if (v && r) r.innerHTML = risultatiCerca(v); }
   });
   document.addEventListener("change", async ev => {
     const el = ev.target, c = el.dataset.campo;
     if (!c) return;
     const b = S.bozza;
+    if (c === "zoneTesto") { S.zoneTesto = el.value; return render(); }
+    if (c === "doloriTestoSed") { b.doloriTesto = el.value; salvaBozza(); return render(); }
+    if (c === "adattaScelta") { b.adattaScelte[el.dataset.id] = el.value; salvaBozza(); return render(); }
+    if (c === "adattaRiemp") { const k = el.dataset.k; b.adattaRiemp = el.checked ? b.adattaRiemp.concat(k) : b.adattaRiemp.filter(x => x !== k); return salvaBozza(); }
     if (c === "serie") {
       const v = b.esercizi[el.dataset.id], i = +el.dataset.i, s = v.serie[i];
       const x = num(el.value);

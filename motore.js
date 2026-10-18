@@ -298,7 +298,7 @@
     if (leggero) serieN = Math.max(1, Math.ceil(def.serie / 2));
     else if (w.fattoreSerie) serieN = Math.max(1, Math.round(def.serie * w.fattoreSerie)); // ponte: circa 2/3
     // storia: per gli esercizi legati usa anche quella dell'esercizio di riferimento
-    const ids = def.legatoA ? [def.id, def.legatoA] : [def.id];
+    const ids = def.storiaIds || (def.legatoA ? [def.id, def.legatoA] : [def.id]);
     const h = storia(storico, ids, primaDi);
     const kTest = w.testAccessori && w.testAccessori[def.id];
     if (kTest != null) {
@@ -453,20 +453,52 @@
   }
 
   // ---------- esercizio alternativo (macchina occupata o dolore) ----------
-  // Ha una storia sua (id "alt.*"): la progressione dell'originale non si sporca.
+  // Ha una storia sua (id "alt.*" o "cat.*"): la progressione dell'originale non si sporca.
+  // alt: { id, nome, inc, nota, kgDa, storiaIds (altri id dello stesso esercizio, per ritrovare
+  // i carichi), rangeSensato, kgBase: { kg, range } (carico del programma), corpo: true }.
+  // Serie e riserva sono quelle dell'originale; il range anche, se ha senso per il nuovo esercizio.
   function pianoAlternativa(P, defOrig, alt, data, storico, primaDi) {
     const w = settimanaDi(P, data);
     const pOrig = pianoPer(P, defOrig, w, storico, primaDi);
     const nSerie = pOrig.rip.length;
-    const range = defOrig.tipo === "accessorio" ? rangeDi(defOrig, w)
-      : defOrig.tipo === "bilanciere" ? [pOrig.rip[0], pOrig.rip[0] + 2] : (defOrig.range || [8, 12]).slice();
-    const def = { id: alt.id, nome: alt.nome, tipo: "accessorio", serie: nSerie, range, kg: null, inc: alt.inc || 2.5, cal: false };
-    const p = pianoAccessorio(P, def, Object.assign({}, w, { deload: false, taper: false }), storico, primaDi);
+    const rOrig = defOrig.tipo === "accessorio" ? rangeDi(defOrig, w)
+      : (defOrig.tipo === "bilanciere" || defOrig.tipo === "trazioni") && pOrig.rip[0] != null ? [pOrig.rip[0], pOrig.rip[0] + 2]
+      : defOrig.tipo === "salti" ? pOrig.range.slice() : (defOrig.range || [8, 12]).slice();
+    const range = adattaRange(rOrig, alt.rangeSensato);
+    const inc = alt.inc === 0 ? 2.5 : alt.inc || 2.5;
+    const def = { id: alt.id, nome: alt.nome, tipo: "accessorio", serie: nSerie, range, kg: null, inc, cal: false };
+    if (alt.storiaIds) def.storiaIds = [alt.id, ...alt.storiaIds.filter(x => x !== alt.id)];
+    const wAlt = Object.assign({}, w, { deload: false, taper: false, fattoreSerie: null, testAccessori: null });
+    const conKg = storia(storico, def.storiaIds || [alt.id], primaDi).some(e => fatte(e).some(x => x.kg > 0));
+    let p;
+    if (alt.corpo && !conKg) {
+      p = { kg: 0, rip: Array(nSerie).fill(range[0]), range, motivo: alt.esplosivo ? "Esplosivi, da fresco: qualità prima del numero." : `A corpo libero: ${fmtR(range)} ripetizioni. Se arrivi in cima con margine, rallenta la discesa o aggiungi zavorra.` };
+    } else {
+      p = pianoAccessorio(P, def, wAlt, storico, primaDi);
+      if (p.kg == null && alt.kgBase && alt.kgBase.kg) {
+        const e1 = e1rm(alt.kgBase.kg, alt.kgBase.range[0], 2);
+        p.kg = Math.max(inc, giu(kgPer(e1, range[0], pOrig.rir[1]), inc));
+        p.motivo = `Prima volta: carico stimato da ${alt.kgBase.da || "quello del programma"} (${fmtKg(alt.kgBase.kg)} kg × ${alt.kgBase.range[0]}). Se è troppo facile o difficile, correggilo.`;
+      } else if (p.kg == null) p.motivo = `Prima volta: ${alt.kgDa || "trova un carico"} per ${fmtR(range)} ripetizioni, ${fmtR(pOrig.rir)} in riserva.`;
+    }
     p.rip = p.rip.slice(0, nSerie);
     while (p.rip.length < nSerie) p.rip.push(range[0]);
-    if (p.kg == null) p.motivo = `Prima volta: ${alt.kgDa || "trova un carico"} per ${range[0]}-${range[1]} ripetizioni, ${pOrig.rir[0]}-${pOrig.rir[1]} in riserva.`;
     p.rir = pOrig.rir;
+    if (range[0] !== rOrig[0] || range[1] !== rOrig[1]) p.motivo = `${fmtR(range)} ripetizioni invece di ${fmtR(rOrig)}: per questo esercizio ha più senso. ` + (p.motivo || "");
     return Object.assign({ def: Object.assign(def, { n: defOrig.n, nota: alt.nota, alPostoDi: defOrig.id }) }, p);
+  }
+
+  const fmtR = r => (r[0] === r[1] ? `${r[0]}` : `${r[0]}-${r[1]}`);
+  // Range dell'originale se sta dentro quello sensato del nuovo esercizio; altrimenti la parte
+  // comune (se larga almeno 2), o una finestra larga almeno 3 dentro il range sensato, la più vicina.
+  function adattaRange(orig, sensato) {
+    if (!sensato) return orig.slice();
+    const [lo, hi] = sensato;
+    if (orig[0] >= lo && orig[1] <= hi) return orig.slice();
+    const a = Math.max(lo, orig[0]), b = Math.min(hi, orig[1]);
+    if (b - a >= 2) return [a, b];
+    const largo = Math.min(hi - lo, Math.max(3, orig[1] - orig[0]));
+    return orig[0] < lo ? [lo, lo + largo] : [hi - largo, hi];
   }
 
   // ---------- giornata no: meno volume, più margine ----------
@@ -662,7 +694,7 @@
     return righe.join("\n");
   }
 
-  const Motore = { scali, ripTot, tonnellaggio, fmtSerie, modoDue, perPalestra, rifCiclo, avvicinamento, dischi, progressoObiettivi, prontezza, massimaleTrazioni, defDi, pianoAlternativa, adattaForma, settimanaDi, settimana, eserciziDi, pianoSeduta, prossimaSeduta, testoSeduta, riga, storia, fatte, kgDi, e1rm, fmtKg, lunediDi, giorni };
+  const Motore = { scali, ripTot, tonnellaggio, fmtSerie, modoDue, perPalestra, rifCiclo, avvicinamento, dischi, progressoObiettivi, prontezza, massimaleTrazioni, defDi, pianoAlternativa, adattaRange, adattaForma, settimanaDi, settimana, eserciziDi, pianoSeduta, prossimaSeduta, testoSeduta, riga, storia, fatte, kgDi, e1rm, fmtKg, lunediDi, giorni };
   if (typeof module !== "undefined" && module.exports) module.exports = Motore;
   else root.Motore = Motore;
 })(typeof globalThis !== "undefined" ? globalThis : this);
