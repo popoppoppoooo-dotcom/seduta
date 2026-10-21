@@ -447,3 +447,45 @@ test("serie divisa sul bilanciere: conta come ripetizione mancata (la tabella sc
   const st = [sed("2026-10-12", 7, "A", { "A.squat": conScalo([[110, 4], [110, 3, [100, 1]], [110, 4], [110, 4]], { ripTarget: [4, 4, 4, 4] }) })];
   assert.equal(trova(M.pianoSeduta(P, "A", "2026-10-19", st), "A.squat").kg, 105);
 });
+
+// Dal 21 ottobre 2026: lo stesso esercizio in altre sedute o con un altro range conta come una
+// storia sola (vale l'ultima volta); una variante vicina più recente alza il carico, mai lo abbassa.
+test("laterali: B parte dall'ultima volta in C, non dalla sua vecchia B", () => {
+  const st = [
+    sed("2026-10-10", 6, "B", { "B.laterali": es([[12, 10, 0], [12, 10, 0]], { deload: true, range: [12, 15] }) }),
+    sed("2026-10-13", 7, "B", { "B.laterali": es([[10, 12, 2], [10, 12, 2], [10, 12, 2], [10, 12, 2]], { range: [12, 15] }) }),
+    sed("2026-10-19", 8, "C", { "C.laterali": es([[12, 12, 2], [12, 12, 1], [12, 12, 1]], { range: [12, 15] }) })];
+  const e = trova(M.pianoSeduta(P, "B", "2026-10-21", st), "B.laterali");
+  assert.equal(e.kg, 12);
+  assert.match(e.motivo, /Ultima volta in C il 19\/10/);
+  assert.equal(e.ultima.data, "2026-10-19");
+});
+test("panca 8-10 dopo la panca pesante: carico in proporzione alle ripetizioni", () => {
+  const st = [
+    sed("2026-10-10", 6, "B", { "B.panca": es([[20, 8, 3], [20, 8, null]], { deload: true, range: [8, 10] }) }),
+    sed("2026-10-16", 7, "B", { "B.pancaF": es([[24, 5, null], [24, 3, null], [28, 3, null], [24, 5, null]], { range: [5, 6] }) })];
+  const e = trova(M.pianoSeduta(P, "B", "2026-10-21", st), "B.panca");
+  assert.equal(e.kg, 24); // 28 × 3 → per 8 ripetizioni con 2 in riserva circa 24,5: 24 (prima 20, dallo scarico)
+  assert.match(e.motivo, /ricalcolato in proporzione/);
+  // e al contrario: la panca pesante dopo una panca 8-10 a 24 × 9
+  const st2 = st.concat([sed("2026-10-21", 8, "B", { "B.panca": es([[24, 9, 1], [24, 9, 1], [24, 8, 0]], { range: [8, 10] }) })]);
+  const f = trova(M.pianoSeduta(P, "B", "2026-10-27", st2), "B.pancaF");
+  assert.equal(f.kg, 26); // 24 × 9 (1) → circa 26,7 per 5 con 2 in riserva
+});
+test("variante vicina più recente: alza il carico se dice che sei più forte, mai lo abbassa", () => {
+  const curl = es([[12, 12, 2], [12, 12, 2], [12, 12, 2]], { range: [12, 15] });
+  // curl martello = curl con rotazione × 1,1 (catalogo): 18 × 12 (2) vale circa 14 sul curl con rotazione
+  const forte = [sed("2026-10-16", 7, "B", { "B.curl": curl }), sed("2026-10-19", 8, "C", { "C.martello": es([[18, 12, 2], [18, 12, 2]], { range: [12, 15] }) })];
+  const e = trova(M.pianoSeduta(P, "B", "2026-10-21", forte), "B.curl");
+  assert.equal(e.kg, 14); assert.match(e.motivo, /curl martello/);
+  const debole = [sed("2026-10-16", 7, "B", { "B.curl": curl }), sed("2026-10-19", 8, "C", { "C.martello": es([[12, 12, 2], [14, 10, null]], { range: [12, 15] }) })];
+  assert.equal(trova(M.pianoSeduta(P, "B", "2026-10-21", debole), "B.curl").kg, 12);
+  // prima volta in assoluto: il carico viene dalla variante, non dal programma
+  const prima = [sed("2026-10-19", 8, "C", { "C.martello": es([[18, 12, 2], [18, 12, 2]], { range: [12, 15] }) })];
+  const p = trova(M.pianoSeduta(P, "B", "2026-10-21", prima), "B.curl");
+  assert.equal(p.kg, 14); assert.match(p.motivo, /Prima volta: stimato da curl martello/);
+});
+test("esercizi solo dello stesso muscolo non contano (panca inclinata ≠ panca piana)", () => {
+  const st = [sed("2026-10-19", 8, "C", { "C.inclinata30": es([[30, 10, 2], [30, 10, 2], [30, 10, 2]], { range: [8, 10] }) })];
+  assert.equal(trova(M.pianoSeduta(P, "B", "2026-10-21", st), "B.panca").kg, 20);
+});

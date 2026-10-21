@@ -80,6 +80,15 @@ nav button[aria-current="true"] { color: var(--acc); }
 .es-piano { font: 600 15px var(--mono); color: var(--acc); margin: 4px 0 2px 32px; }
 .es-motivo, .es-ultima, .es-nota { font-size: 13px; color: var(--tx2); margin: 2px 0 0 32px; }
 .es-ultima { color: var(--tx3); }
+.es-muscoli { display: block; font-size: 13px; font-weight: 400; color: var(--tx3); margin-top: 2px; }
+.es-foto { flex: none; align-self: flex-start; padding: 0; border: 1px solid var(--riga); border-radius: 8px; overflow: hidden; background: var(--pan2); }
+.anim { position: relative; display: block; overflow: hidden; background: var(--pan2); }
+.anim img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.anim img + img { position: absolute; inset: 0; animation: posa 2.4s steps(1, end) infinite; }
+.anim.mini { width: 66px; height: 44px; }
+.anim.grande { width: 100%; aspect-ratio: 3 / 2; border-radius: 10px; }
+@keyframes posa { 0% { opacity: 0; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .anim img + img { animation: none; opacity: 0; } }
 .serie { display: grid; grid-template-columns: 16px 1.3fr 1fr 48px; gap: 5px; align-items: center; margin-top: 8px; }
 .serie .n { font: 700 13px var(--mono); color: var(--tx3); text-align: center; }
 .passo { display: flex; align-items: stretch; background: var(--pan2); border: 1px solid var(--riga); border-radius: 10px; overflow: hidden; height: 48px; }

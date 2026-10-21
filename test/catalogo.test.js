@@ -120,3 +120,12 @@ test("volume della settimana: conta fatte, previste e oggi; i riempitivi non car
   assert.ok(r.length >= 1 && r.length <= 3);
   for (const x of r) assert.equal(K.rischio(x.e, ["ginocchio"]), 0, x.e.nome);
 });
+
+test("foto: ogni foto indicata esiste in img/, e ce l'hanno tutti gli esercizi del programma", () => {
+  const fs = require("node:fs"), path = require("node:path");
+  for (const e of K.tutti().filter(e => e.foto))
+    for (const n of [0, 1]) assert.ok(fs.existsSync(path.join(__dirname, "..", "img", `${e.foto}-${n}.jpg`)), `${e.chiave}: manca ${e.foto}-${n}.jpg`);
+  for (const l of Object.keys(globalThis.PROGRAMMA.sedute))
+    for (const x of globalThis.PROGRAMMA.sedute[l].esercizi) assert.ok((K.di(x.id) || {}).foto, `${x.id} senza foto`);
+  assert.equal(K.di("cat.crociCaviBasso").foto, "Low_Cable_Crossover");
+});

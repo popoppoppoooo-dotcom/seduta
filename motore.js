@@ -37,6 +37,7 @@
   const fatte = es => (es && !es.saltato ? (es.serie || []).filter(s => s && s.rip != null && s.rip >= 0) : []);
   const kgDi = es => moda(fatte(es).map(s => s.kg ?? 0));
   const fmtKg = kg => (kg == null ? "?" : String(+kg.toFixed(2)).replace(".", ","));
+  const dBreve = d => +d.slice(8, 10) + "/" + +d.slice(5, 7); // "2026-10-19" → "19/10"
   // Serie divisa (dal 10 ottobre 2026): parte al carico pieno, poi "scalo" a un peso più basso
   // per finire le ripetizioni dell'obiettivo. kg e rip della serie restano quelli del carico pieno
   // (contano per la progressione); gli scali stanno in s.drop = [{kg, rip}].
@@ -58,6 +59,45 @@
       }
     }
     return out.sort((a, b) => (a.data < b.data ? 1 : a.data > b.data ? -1 : 0));
+  }
+
+  // ---------- stesso esercizio e varianti vicine (dal 21 ottobre 2026) ----------
+  // Prima ogni id aveva la sua storia: le laterali di B ignoravano quelle fatte in C due giorni
+  // prima, la panca 8-10 ignorava la panca pesante. Ora la riga del catalogo dice quali id sono
+  // lo stesso esercizio; le righe legate da "rif" (es. curl martello = curl con rotazione × 1,1)
+  // sono le varianti molto vicine. Altri esercizi dello stesso muscolo non contano: troppo diversi.
+  let CAT = null;
+  function catalogo() {
+    if (!CAT) CAT = root.Catalogo || (typeof require === "function" ? (() => { try { return require("./catalogo.js"); } catch (e) { return null; } })() : null);
+    return CAT;
+  }
+  function gemelli(id) {
+    const C = catalogo(), e = C && C.di(id);
+    return e ? [...new Set([id, e.id, ...e.ids])] : [id];
+  }
+  // varianti vicine: f = kg di questo esercizio per ogni kg della variante
+  function affini(id) {
+    const C = catalogo(), e = C && C.di(id);
+    if (!e || e.tipo !== "k") return [];
+    const out = [];
+    for (const x of C.tutti()) {
+      if (x === e || x.tipo !== "k" || x.perLato !== e.perLato) continue;
+      const f = x.rif && x.rif.chiave === e.chiave ? 1 / x.rif.fattore : e.rif && e.rif.chiave === x.chiave ? e.rif.fattore : null;
+      if (f) out.push({ ids: [x.id, ...x.ids], f, nome: x.nome });
+    }
+    return out;
+  }
+  // la variante fatta più di recente (dopo la data "dopo"), con il massimale stimato convertito
+  // in questo esercizio e un 5% di margine: il fattore tra due esercizi è approssimato
+  function varianteRecente(id, storico, primaDi, dopo) {
+    let best = null;
+    for (const a of affini(id)) {
+      const r = storia(storico, a.ids, primaDi).find(e => !e.deload && fatte(e).some(s => s.kg > 0 && s.rip > 0));
+      if (!r || (dopo && r.data <= dopo) || (best && r.data <= best.r.data)) continue;
+      const e1 = Math.max(...fatte(r).filter(s => s.kg > 0 && s.rip > 0).map(s => e1rm(s.kg, s.rip, s.rir)));
+      best = { r, e1: e1 * a.f * 0.95, nome: a.nome };
+    }
+    return best;
   }
 
   // ---------- esercizi della seduta ----------
@@ -297,8 +337,9 @@
     const leggero = w.deload || w.taper;
     if (leggero) serieN = Math.max(1, Math.ceil(def.serie / 2));
     else if (w.fattoreSerie) serieN = Math.max(1, Math.round(def.serie * w.fattoreSerie)); // ponte: circa 2/3
-    // storia: per gli esercizi legati usa anche quella dell'esercizio di riferimento
-    const ids = def.storiaIds || (def.legatoA ? [def.id, def.legatoA] : [def.id]);
+    // storia: per gli esercizi legati usa anche quella dell'esercizio di riferimento; in più lo
+    // stesso esercizio fatto in altre sedute o con un altro range (conta l'ultima volta)
+    const ids = [...new Set((def.storiaIds || (def.legatoA ? [def.id, def.legatoA] : [def.id])).flatMap(gemelli))];
     const h = storia(storico, ids, primaDi);
     const kTest = w.testAccessori && w.testAccessori[def.id];
     if (kTest != null) {
@@ -317,6 +358,11 @@
     let kg = def.macchina && storico && storico.nuovaPalestra ? null : def.kg, rips, motivo;
 
     if (!u) {
+      const v = leggero ? null : varianteRecente(def.id, storico, primaDi, null);
+      if (v) {
+        kg = Math.max(inc, giu(kgPer(v.e1, range[0], rir[1]), inc));
+        return { kg, rip: Array(serieN).fill(range[0]), rir, range, motivo: `Prima volta: stimato da ${v.nome.toLowerCase()} (${dBreve(v.r.data)}: ${fatte(v.r).map(fmtSerie).join(", ")}), per ${range[0]} ripetizioni: ${fmtKg(kg)} kg. Se è troppo facile o difficile, correggilo.` };
+      }
       if (kg == null) {
         return { kg: null, rip: Array(serieN).fill(range[0]), rir, range, motivo: "Carico da trovare: scegli un peso con cui arrivi a " + range[0] + "-" + range[1] + " ripetizioni lasciandone " + rir[0] + "-" + rir[1] + " in riserva." };
       }
@@ -347,11 +393,12 @@
     const kAlto = Math.max(0, ...set.filter(s => s.kg && s.rip >= rangeU[0]).map(s => s.kg));
     const ku = kAlto > kMod ? kAlto : kMod;
     if (rangeU[0] !== range[0] || rangeU[1] !== range[1]) {
-      // cambio di range (es. inizio blocco Forza): stima dal miglior set recente
-      const recenti = h.slice(0, 3).flatMap(e => fatte(e).map(s => e1rm(s.kg ?? ku, s.rip, s.rir)));
-      const e1 = Math.max(...recenti);
-      kg = Math.max(inc, giu(kgPer(e1, range[0], rir[1]), inc));
-      motivo = `Nuovo range ${range[0]}-${range[1]}: carico stimato dalle ultime sedute (${fmtKg(ku)} kg × ${set.map(s => s.rip).join("/")}).`;
+      // range diverso dall'ultima volta (inizio blocco Forza, panca pesante e panca 8-10):
+      // massimale stimato dalla serie migliore dell'ultima volta, rifatto il conto per le ripetizioni di oggi
+      const e1 = Math.max(...set.map(s => e1rm(s.kg ?? ku, s.rip, s.rir)));
+      // arrotondato al più vicino: la riserva alta del range (rir[1]) è già il margine
+      kg = Math.max(inc, arrot(kgPer(e1, range[0], rir[1]), inc));
+      motivo = `L'ultima volta ${fmtR(rangeU)} ripetizioni (${set.map(fmtSerie).join(", ")}), oggi ${fmtR(range)}: ricalcolato in proporzione, ${fmtKg(kg)} kg.`;
       rips = Array(serieN).fill(range[0]);
     } else {
       const pianoN = u.ripTarget ? u.ripTarget.length : def.serie;
@@ -404,6 +451,19 @@
         motivo = `Stesso carico: prova ad aggiungere una ripetizione per serie (ultima volta ${set.map(s => s.rip).join("/")}).`;
       }
     }
+    // l'ultima volta era lo stesso esercizio in un'altra seduta o versione: si dice da dove viene
+    if (u.id !== def.id && !def.legatoA && !(def.storiaIds && def.storiaIds.includes(u.id)))
+      motivo = `Ultima volta in ${u.seduta} il ${dBreve(u.data)}${u.nome ? " (" + u.nome.toLowerCase() + ")" : ""}. ` + motivo;
+    // una variante molto vicina fatta dopo l'ultima volta dice che sei più forte: si parte da lì.
+    // Se dice meno, vale l'esercizio stesso (tra due esercizi il fattore è solo approssimato).
+    if (!leggero && !def.legatoA && kg != null) {
+      const v = varianteRecente(def.id, storico, primaDi, u.data);
+      const kv = v ? giu(kgPer(v.e1, range[0], rir[1]), inc) : 0;
+      if (kv > kg) {
+        motivo = `Dopo l'ultima volta hai fatto ${v.nome.toLowerCase()} (${dBreve(v.r.data)}: ${fatte(v.r).map(fmtSerie).join(", ")}): sei più forte, ${fmtKg(kv)} kg × ${range[0]}.`;
+        kg = kv; rips = Array(serieN).fill(range[0]);
+      }
+    }
     if (leggero) {
       // carico con cui fai range[0] ripetizioni lasciandone 4 in riserva, mai sopra l'ultimo
       const e1 = Math.max(...h.slice(0, 3).flatMap(e => fatte(e).map(s => e1rm(s.kg ?? ku, s.rip, s.rir))));
@@ -442,7 +502,7 @@
     const defs = eserciziDi(P, lettera, w, opz);
     const esercizi = defs.map(def => {
       const p = pianoPer(P, def, w, storico, data);
-      const ultima = storia(storico, def.legatoA ? [def.id, def.legatoA] : [def.id], data)[0] || null;
+      const ultima = storia(storico, (def.legatoA ? [def.id, def.legatoA] : [def.id]).flatMap(gemelli), data)[0] || null;
       return Object.assign({ def, ultima }, p);
     });
     // un massimale di trazioni non va prima del test di un accessorio (panca 28 × 8)

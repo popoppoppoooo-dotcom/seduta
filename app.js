@@ -168,7 +168,15 @@
           });
         });
       }).catch(() => {});
+      navigator.serviceWorker.ready.then(() => setTimeout(precaricaFoto, 4000)).catch(() => {});
     }
+  }
+  // le foto degli esercizi del programma restano in cache: in palestra si vedono anche senza campo
+  function precaricaFoto() {
+    if (!navigator.onLine) return;
+    const foto = new Set();
+    for (const l of Object.keys(P.sedute)) for (const x of P.sedute[l].esercizi) { const e = K.di(x.id); if (e && e.foto) foto.add(e.foto); }
+    for (const f of foto) for (const n of [0, 1]) fetch(`img/${encodeURIComponent(f)}-${n}.jpg`).catch(() => {});
   }
   function applicaTema() {
     const t = S.imp.tema;
@@ -432,6 +440,20 @@
     toast(n ? `Seduta adattata: ${n} ${n === 1 ? "modifica" : "modifiche"}.` : "Nessuna modifica.");
   }
 
+  // muscoli e foto dal catalogo (valgono anche per gli id del programma e delle alternative)
+  function muscoliDi(id) {
+    const e = K.di(id);
+    if (!e) return "";
+    const n = m => (K.MUSCOLI[m] || [m])[0];
+    return e.primari.map(n).join(", ") + (e.secondari.length ? " · anche " + e.secondari.map(m => n(m).toLowerCase()).join(", ") : "");
+  }
+  // due pose (inizio, fine) che si alternano come una gif
+  function fotoEs(id, cls) {
+    const e = K.di(id);
+    if (!e || !e.foto) return "";
+    const f = "img/" + encodeURIComponent(e.foto);
+    return `<span class="anim ${cls}"><img src="${f}-0.jpg" alt="" loading="lazy"><img src="${f}-1.jpg" alt="" loading="lazy"></span>`;
+  }
   function cartaEsercizio(v) {
     const fatte = v.serie.filter(s => s.ok).length;
     const chiuso = v.saltato || (fatte === v.serie.length && fatte > 0);
@@ -439,7 +461,7 @@
     const rip = v.ripTarget.every(x => x === v.ripTarget[0]) ? `${v.ripTarget.length} × ${v.ripTarget[0] ?? "max"}` : v.ripTarget.join("/");
     const peso = v.mostraKg ? (v.kgPiano == null ? " · carico ?" : ` @ ${kg(v.kgPiano)} kg${v.dischiMacchina ? ` (${kg(v.kgPiano / 2)} per lato)` : ""}`) : "";
     let h = `<div class="card es ${chiuso ? "chiuso" : ""}" id="es-${esc(v.id)}">
-      <div class="es-testa"><span class="es-num">${esc(v.n || "")}</span><span class="es-nome">${esc(v.nome)}${v.perLato ? ' <small class="tenue3">per lato</small>' : ""}</span></div>
+      <div class="es-testa"><span class="es-num">${esc(v.n || "")}</span><span class="es-nome">${esc(v.nome)}${v.perLato ? ' <small class="tenue3">per lato</small>' : ""}${muscoliDi(v.id) ? `<span class="es-muscoli">${esc(muscoliDi(v.id))}</span>` : ""}</span>${fotoEs(v.id, "mini") ? `<button class="es-foto" data-az="info" data-id="${esc(v.id)}" aria-label="Foto e muscoli">${fotoEs(v.id, "mini")}</button>` : ""}</div>
       <div class="es-piano">${v.test ? '<span class="pill">test</span> ' : ""}${rip}${peso}${rir ? " · " + rir : ""}</div>`;
     if (v.alPostoDi) h += `<div class="es-motivo">Al posto di ${esc(nomeDi(v.alPostoDi))}.</div>`;
     if (v.aggiunto) h += `<div class="es-motivo">Aggiunto solo per oggi. <a href="#" data-az="togliAggiunto" data-id="${esc(v.id)}">Togli</a></div>`;
@@ -528,7 +550,10 @@
   function sottopannello(v, alt) {
     if (S.sotto.tipo === "info") {
       const d = defDi(v.alPostoDi || v.id);
+      const foto = fotoEs(v.id, "grande");
       return `<div class="card" style="margin:10px 0 0;background:var(--pan2)">
+        ${foto ? `${foto}<p class="tenue3" style="font-size:11px;margin:2px 0 8px">Foto: free-exercise-db, pubblico dominio. Le due pose si alternano: inizio e fine del movimento.</p>` : ""}
+        ${muscoliDi(v.id) ? `<p style="font-size:14px"><b>Muscoli:</b> ${esc(muscoliDi(v.id))}</p>` : ""}
         ${v.nota ? `<p style="font-size:14px">${esc(v.nota)}</p>` : ""}
         ${d && d.nota && v.alPostoDi ? `<p class="tenue3">Originale: ${esc(d.nota)}</p>` : ""}
         <label class="etich">Nota per questo esercizio</label>

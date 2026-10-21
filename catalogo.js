@@ -247,7 +247,46 @@ woodchopper|Woodchopper al cavo|addome||sch1|10-15|2.5|kL||obliqui rotazione
     for (const e of lista) { perId.set(e.id, e); for (const id of e.ids) perId.set(id, e); }
     return { lista, perId };
   }
+  // foto: due pose (inizio, fine) da free-exercise-db (github.com/yuhonas/free-exercise-db, pubblico dominio),
+  // in img/<nome>-0.jpg e -1.jpg; gli esercizi senza una foto fedele non ne hanno
+  const FOTO = Object.fromEntries(`
+    squatBil=Barbell_Full_Squat hackSquat=Hack_Squat smithSquat=Smith_Machine_Squat boxSquat=Box_Squat
+    frontSquat=Front_Barbell_Squat gobletSquat=Goblet_Squat legPress=Leg_Press legExtension=Leg_Extensions
+    bulgari=One_Leg_Barbell_Squat splitSquat=Split_Squat_with_Dumbbells affondiIndietro=Dumbbell_Rear_Lunge affondiCamminati=Bodyweight_Walking_Lunge
+    stepUp=Dumbbell_Step_Ups staccoTerra=Barbell_Deadlift trapBar=Trap_Bar_Deadlift staccoRialzo=Rack_Pulls
+    rdl=Romanian_Deadlift rdlManubri=Stiff-Legged_Dumbbell_Deadlift goodMorning=Good_Morning hipThrust=Barbell_Hip_Thrust
+    gluteBridge=Barbell_Glute_Bridge pullThrough=Pull_Through iper=Hyperextensions_Back_Extensions iperZavorra=Hyperextensions_Back_Extensions
+    legCurlSeduto=Seated_Leg_Curl legCurlSdraiato=Lying_Leg_Curls legCurlInPiedi=Standing_Leg_Curl nordicCurl=Natural_Glute_Ham_Raise
+    abductor=Thigh_Abductor adductor=Thigh_Adductor kickbackGlutei=One-Legged_Cable_Kickback polpacciMacchina=Standing_Calf_Raises
+    polpacciSeduto=Seated_Calf_Raise polpacciLegPress=Calf_Press_On_The_Leg_Press_Machine polpacciSmith=Smith_Machine_Calf_Raise polpacciGradino=Standing_Dumbbell_Calf_Raise
+    saltiVerticali=Freehand_Jump_Squat balzi=Standing_Long_Jump boxJump=Front_Box_Jump lancioPallaMedica=Backward_Medicine_Ball_Throw pancaManubri=Dumbbell_Bench_Press
+    pancaManubriNeutra=Dumbbell_Bench_Press_with_Neutral_Grip pancaBilanciere=Barbell_Bench_Press_-_Medium_Grip floorPress=Dumbbell_Floor_Press pancaStretta=Close-Grip_Barbell_Bench_Press
+    inclinata30=Incline_Dumbbell_Press inclinata45=Incline_Dumbbell_Press inclinataBassa=Incline_Dumbbell_Press inclinataBilanciere=Barbell_Incline_Bench_Press_-_Medium_Grip
+    chestPress=Machine_Bench_Press chestPressInclinata=Leverage_Incline_Chest_Press crociCaviBasso=Low_Cable_Crossover crociCaviAlto=Cable_Crossover
+    crociInclinate=Incline_Dumbbell_Flyes crociPiana=Dumbbell_Flyes pecDeck=Butterfly piegamenti=Pushups
+    dipParallele=Dips_-_Chest_Version dipsPanca=Bench_Dips trazioni=Pullups trazioniNegative=Pullups
+    trazioniNeutra=V-Bar_Pullup trazioniSupina=Chin-Up trazioniAssistite=Band_Assisted_Pull-Up trazioniPiedi=Inverted_Row
+    latMachine=Wide-Grip_Lat_Pulldown latNeutra=V-Bar_Pulldown latUnBraccio=One_Arm_Lat_Pulldown pulloverCavo=Rope_Straight-Arm_Pulldown
+    pulleyBasso=Seated_Cable_Rows pulleyLargo=Seated_Cable_Rows rematoreManubrio=One-Arm_Dumbbell_Row rematorePetto=Dumbbell_Incline_Row
+    rematoreCavo=Seated_One-arm_Cable_Pulley_Rows rematoreMacchina=Leverage_Iso_Row rematoreBilanciere=Bent_Over_Barbell_Row tBar=T-Bar_Row_with_Handle
+    scrollateManubri=Dumbbell_Shrug scrollateBilanciere=Barbell_Shrug scrollateCavo=Cable_Shrugs lateraliManubri=Side_Lateral_Raise
+    lateraliScapola=Side_Lateral_Raise lateraliCavo=Cable_Seated_Lateral_Raise lateraliSeduto=Seated_Side_Lateral_Raise alzateFrontali=Front_Dumbbell_Raise
+    military=Dumbbell_Shoulder_Press militaryInPiedi=Dumbbell_Shoulder_Press militaryNeutra=Dumbbell_Shoulder_Press spinta75=Dumbbell_Shoulder_Press
+    arnold=Arnold_Dumbbell_Press lentoAvanti=Standing_Military_Press shoulderPressMacchina=Machine_Shoulder_Military_Press tirateMento=Upright_Barbell_Row
+    crociInvCavi=Cable_Rear_Delt_Fly crociInvMacchina=Reverse_Machine_Flyes alzatePosteriori=Lying_Rear_Delt_Raise facePull=Face_Pull
+    pullApart=Band_Pull_Apart rotazioniCavi=External_Rotation_with_Cable rotazioniFianco=External_Rotation rotazioniElastico=External_Rotation_with_Band
+    curlRotazione=Dumbbell_Alternate_Bicep_Curl curlCavi=Standing_Biceps_Cable_Curl curlCorda=Cable_Hammer_Curls_-_Rope_Attachment curlMartello=Hammer_Curls
+    curlBilanciere=Barbell_Curl curlEZ=EZ-Bar_Curl curlMacchina=Machine_Bicep_Curl curlScott=Preacher_Curl
+    curlInclinato=Incline_Dumbbell_Curl curlConcentrato=Concentration_Curls curlInverso=Reverse_Barbell_Curl flessioniPolso=Palms-Up_Dumbbell_Wrist_Curl_Over_A_Bench
+    tricipitiSopraTesta=Cable_Rope_Overhead_Triceps_Extension estensioniManubrio=Standing_Dumbbell_Triceps_Extension frenchPressInclinata=Lying_Dumbbell_Tricep_Extension frenchPressEZ=EZ-Bar_Skullcrusher
+    pushBarra=Triceps_Pushdown pushCorda=Triceps_Pushdown_-_Rope_Attachment tricipitiMacchina=Dip_Machine kneeRaise=Hanging_Leg_Raise
+    sediaRomana=Knee_Hip_Raise_On_Parallel_Bars crunchCavi=Cable_Crunch crunchMacchina=Ab_Crunch_Machine crunchInverso=Reverse_Crunch
+    crunchTerra=Crunches legRaise=Flat_Bench_Lying_Leg_Raise deadBug=Dead_Bug pallof=Pallof_Press
+    pallofGinocchio=Pallof_Press plank=Plank plankLaterale=Side_Bridge abWheel=Ab_Roller
+    woodchopper=Standing_Cable_Wood_Chop
+  `.trim().split(/\s+/).map(x => x.split("=")));
   const CAT = costruisci(RIGHE);
+  for (const e of CAT.lista) e.foto = FOTO[e.chiave] || null;
   const tutti = () => CAT.lista;
   // l'esercizio del catalogo a cui appartiene un id (programma, alternativa o "cat.*")
   const di = id => CAT.perId.get(id) || null;
