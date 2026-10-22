@@ -303,6 +303,12 @@
     let r = schemaDi(u);
     const set = fatte(u);
     if (pulita(u)) {
+      // fatte ben oltre lo schema: riparti da quelle, tolta la riserva che manca per arrivare a rir[1],
+      // spalmate a scala (es. 7 (3), 8 (2), 6 (1), 6 (0) con RIR 1-2 → 6-6-6-6)
+      const cap = set.slice(0, serieN).reduce((a, s) => a + Math.max(0, s.rip - Math.max(0, w.rir[1] - (s.rir ?? w.rir[1]))), 0);
+      const scala = Array.from({ length: serieN }, (_, i) => Math.min(tetto, Math.floor(cap / serieN) + (i < cap % serieN ? 1 : 0)));
+      const somma = a => a.reduce((x, y) => x + y, 0);
+      if (somma(scala) > somma(r) + 1) return piano(scala, `L'ultima volta ne hai fatte più dello schema (${set.map(s => s.rip + (s.rir != null ? ` (${s.rir})` : "")).join(", ")}): riparti da lì, ${testo(scala)} con ${w.rir[0]}-${w.rir[1]} in riserva.`);
       if (set[set.length - 1].rir === 0) return piano(r, `Tutte fatte, ma l'ultima a RIR 0: ripeti ${testo(r)}.`);
       const i = r.indexOf(Math.min(...r));
       if (i === 0 && r[0] >= tetto) return piano(r, `Tutte fatte: sei al tetto del calendario (${tetto} sulla prima serie), ripeti ${testo(r)}.`);

@@ -1,6 +1,6 @@
 // Service worker: l'app si apre anche senza rete (palestra senza campo).
 // Cambia VERSIONE a ogni pubblicazione: il telefono scarica i file nuovi.
-const VERSIONE = "seduta-14";
+const VERSIONE = "seduta-15";
 const IMG = "seduta-img"; // foto degli esercizi: non cambiano, restano tra una versione e l'altra
 const FILE = ["./", "index.html", "programma.js", "motore.js", "catalogo.js", "assistente.js", "drive.js", "andamento.js", "app.js", "alternative.json", "sapere.md", "manifest.webmanifest", "icona.svg", "icona-192.png", "icona-512.png"];
 self.addEventListener("install", e => {

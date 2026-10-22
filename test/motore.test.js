@@ -489,3 +489,14 @@ test("esercizi solo dello stesso muscolo non contano (panca inclinata ≠ panca 
   const st = [sed("2026-10-19", 8, "C", { "C.inclinata30": es([[30, 10, 2], [30, 10, 2], [30, 10, 2]], { range: [8, 10] }) })];
   assert.equal(trova(M.pianoSeduta(P, "B", "2026-10-21", st), "B.panca").kg, 20);
 });
+
+test("trazioni: fatte ben oltre lo schema -> riparte da quelle, tolta la riserva mancante", () => {
+  // 21/10 reale: schema 5-5-4-4, fatte 7 (3), 8 (2), 6 (1), 6 (0); settimana 8, RIR 1-2
+  const u = es([[0, 7, 3], [0, 8, 2], [0, 6, 1], [0, 6, 0]], { ripTarget: [5, 5, 4, 4] });
+  const p = trova(M.pianoSeduta(P, "A", "2026-10-22", [sed("2026-10-21", 8, "B", { "B.trazioni": u })]), "A.trazioni");
+  assert.deepEqual(p.rip, [6, 6, 6, 6]);
+  assert.match(p.motivo, /più dello schema/);
+  // mai oltre il tetto del calendario (8 in settimana 8)
+  const forte = es([[0, 12, 3], [0, 11, 3], [0, 10, 3], [0, 10, 2]], { ripTarget: [5, 5, 4, 4] });
+  assert.deepEqual(trova(M.pianoSeduta(P, "A", "2026-10-22", [sed("2026-10-21", 8, "B", { "B.trazioni": forte })]), "A.trazioni").rip, [8, 8, 8, 8]);
+});
