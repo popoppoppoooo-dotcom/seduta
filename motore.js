@@ -370,7 +370,7 @@
         return { kg, rip: Array(serieN).fill(range[0]), rir, range, motivo: `Prima volta: stimato da ${v.nome.toLowerCase()} (${dBreve(v.r.data)}: ${fatte(v.r).map(fmtSerie).join(", ")}), per ${range[0]} ripetizioni: ${fmtKg(kg)} kg. Se è troppo facile o difficile, correggilo.` };
       }
       if (kg == null) {
-        return { kg: null, rip: Array(serieN).fill(range[0]), rir, range, motivo: "Carico da trovare: scegli un peso con cui arrivi a " + range[0] + "-" + range[1] + " ripetizioni lasciandone " + rir[0] + "-" + rir[1] + " in riserva." };
+        return { kg: null, rip: Array(serieN).fill(range[0]), rir, range, motivo: "Carico da trovare: scegli un peso con cui arrivi a " + fmtR(range) + " ripetizioni lasciandone " + rir[0] + "-" + rir[1] + " in riserva." };
       }
       if (range[0] !== def.range[0] || range[1] !== def.range[1]) {
         const e1 = e1rm(kg, def.range[0], 2);
@@ -602,7 +602,7 @@
     // della settimana del programma incluso (tennis, bachata, D facoltativa)
     if (P.libera) {
       const giorni = Object.keys(P.sedute);
-      const u = storico.filter(s => !s.iniziale && s.data <= oggi && giorni.includes(s.seduta)).reduce((a, s) => (!a || s.data >= a.data ? s : a), null);
+      const u = storico.filter(s => !s.iniziale && s.data <= oggi && s.data >= P.scheda.creata && giorni.includes(s.seduta)).reduce((a, s) => (!a || s.data >= a.data ? s : a), null);
       return { scelta: giorni[u ? (giorni.indexOf(u.seduta) + 1) % giorni.length : 0], fatte: fatteSett, avvisi: [], corta: false, senzaB: false };
     }
     const ordine = ["A", "B", "C", "D"];

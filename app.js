@@ -166,8 +166,10 @@
     attivaProgramma();
     sincronizzaDrive();
     try { S.alternative = await (await fetch("alternative.json")).json(); } catch (_) { S.alternative = {}; }
-    if (location.hash.slice(1)) S.vista = location.hash.slice(1);
+    const link = /^#s=/.test(location.hash) && location.hash;
+    if (link) history.replaceState(null, "", "#oggi"); else if (location.hash.slice(1)) S.vista = location.hash.slice(1);
     render();
+    if (link) apriLink(link);
     if ("serviceWorker" in navigator) {
       navigator.serviceWorker.register("sw.js").then(reg => {
         reg.addEventListener("updatefound", () => {
@@ -217,7 +219,12 @@
     }
     for (const a of pr.avvisi) h += `<div class="avviso">${esc(a)}</div>`;
     const giorniBackup = S.imp.ultimoBackup ? M.giorni(S.imp.ultimoBackup, d) : null;
-    if (S.sedute.length && (giorniBackup == null || giorniBackup > 7)) h += `<div class="avviso errore">Backup su Drive ${giorniBackup == null ? "mai fatto" : "di " + giorniBackup + " giorni fa"}. <a href="#" data-az="esporta">Fallo ora</a></div>`;
+    if (P.libera) {
+      if (S.imp.daSalvare && !S.imp.driveUrl) h += `<div class="avviso">L'ultimo allenamento non è ancora su Google Drive. <a href="#" data-az="esporta">Salvalo ora</a></div>`;
+      const g = P.scheda.scadenza ? M.giorni(d, P.scheda.scadenza) : null;
+      if (g != null && g <= 7) h += `<div class="avviso">La scheda ${g < 0 ? "è scaduta" : g === 0 ? "scade oggi" : "scade"} il ${X.dataLunga(P.scheda.scadenza)}. <a href="#" data-az="vai" data-v="scheda">Carica la nuova</a></div>`.replace("scade oggi il", "scade oggi,");
+      h += cartaInstalla();
+    } else if (S.sedute.length && (giorniBackup == null || giorniBackup > 7)) h += `<div class="avviso errore">Backup su Drive ${giorniBackup == null ? "mai fatto" : "di " + giorniBackup + " giorni fa"}. <a href="#" data-az="esporta">Fallo ora</a></div>`;
     if (w) {
       const domande = [["sonno", "Sonno stanotte", ["7 h +", "6-7 h", "5-6 h", "< 5 h"]], ["dolori", "Indolenzimento (muscoli di oggi)", ["nessuno", "leggero", "evidente", "forte"]], ["energia", "Energia", ["buona", "normale", "bassa", "a terra"]]];
       const esito = { ok: "Verde: seduta normale.", giu: "Giallo, giornata no: una serie in meno per esercizio e un RIR in più. I carichi non cambiano.", rosso: "Rosso: giornata no e niente salti." + (P.libera ? "" : " Se la seduta è A o C, meglio B o D oggi.") }[S.forma];
@@ -476,6 +483,7 @@
     if (v.alPostoDi) h += `<div class="es-motivo">Al posto di ${esc(nomeDi(v.alPostoDi))}.</div>`;
     if (v.aggiunto) h += `<div class="es-motivo">Aggiunto solo per oggi. <a href="#" data-az="togliAggiunto" data-id="${esc(v.id)}">Togli</a></div>`;
     if (v.motivo) h += `<div class="es-motivo">${esc(v.motivo)}</div>`;
+    if (P.libera && v.nota) h += `<div class="es-ultima">${esc(v.nota)}</div>`;
     if (v.ultima) h += `<div class="es-ultima">Ultima volta ${esc(v.ultima)}</div>`;
     if (v.lift) {
       const kl = v.serie[0].kg ?? v.kgPiano, av = M.avvicinamento(kl, v.lift, v.test), ds = M.dischi(kl);
@@ -712,6 +720,7 @@
     S.bozza = null; await DB.kvMetti("bozza", null);
     S.riepilogo = rec.id; S.forma = "ok"; S.pront = {}; S.zone = []; S.zoneTesto = ""; S.zoneViste = false;
     await segnaDrive({ cambiata: rec.id });
+    S.imp.daSalvare = true; await salvaImp();
     vibra(); render(); window.scrollTo(0, 0);
     sincronizzaDrive();
   }
@@ -719,6 +728,14 @@
     const s = S.sedute.find(x => x.id === S.riepilogo);
     if (!s) { S.riepilogo = null; return vOggi(); }
     const t = M.testoSeduta(P, s);
+    if (P.libera && !S.imp.driveUrl) {
+      vista.innerHTML = `<h1>Allenamento salvato ✓</h1><p class="tenue">${s.durataMin ? s.durataMin + " minuti · " : ""}è già sul telefono.</p>
+        <button class="btn prim largo" style="min-height:56px;font-size:18px" data-az="esporta">${S.imp.daSalvare ? "Salva su Google Drive" : "Salva di nuovo su Google Drive"}</button>
+        <p class="tenue3" style="margin-top:6px">Tocca <b>Drive</b>, scegli la tua cartella e conferma. Ogni file contiene tutto lo storico: basta tenere l'ultimo.</p>
+        <pre class="testo">${esc(t)}</pre>
+        <button class="btn largo" style="margin-top:10px" data-az="chiudiRiepilogo">Fatto</button>`;
+      return;
+    }
     vista.innerHTML = `<h1>Seduta salvata ✓</h1><p class="tenue">${s.durataMin ? s.durataMin + " minuti · " : ""}come sul taccuino:</p>
       <pre class="testo">${esc(t)}</pre>
       <div class="fila"><button class="btn cresci" data-az="copia">Copia</button><button class="btn cresci" data-az="condividiTesto">Condividi</button></div>
@@ -978,11 +995,11 @@
   // ================= ALTRO =================
   function vAltro() {
     vista.innerHTML = `<h1>Altro</h1>
-      <div class="card"><b>Backup completo</b><p class="tenue" style="font-size:14px">Il backup crea un file con tutto, anche foto e chat (l'invio automatico a Drive non le manda): salvalo su Drive in Assistenti/Palestra/Registro. Serve per passare a un telefono nuovo.
+      ${P.libera ? `<button class="btn prim largo" style="margin-bottom:8px" data-az="vai" data-v="scheda">Scheda: modifica, nuova, condividi</button>` : ""}<div class="card"><b>Backup completo</b><p class="tenue" style="font-size:14px">Il backup crea un file con tutto, anche foto e chat (l'invio automatico a Drive non le manda): salvalo ${P.libera ? "nella tua cartella su Drive" : "su Drive in Assistenti/Palestra/Registro"}. Serve per passare a un telefono nuovo.
       ${S.imp.ultimoBackup ? `Ultimo: ${dataBreve(S.imp.ultimoBackup)}.` : "Mai fatto."}</p>
       <div class="fila"><button class="btn prim cresci" data-az="esporta">Esporta</button><button class="btn cresci" data-az="esporta" data-v="file">Scarica file</button><label class="btn cresci" style="position:relative">Importa<input type="file" accept=".json,.txt,application/json,text/plain" data-campo="importa" style="position:absolute;inset:0;opacity:0"></label></div></div>
       <button class="btn largo" style="margin-top:8px" data-az="vai" data-v="storico">Storico sedute (${S.sedute.filter(s => !s.iniziale).length})</button>
-      <button class="btn largo" style="margin-top:8px" data-az="vai" data-v="scheda">${S.imp.scheda ? "La tua scheda: modifica" : "Usa una scheda tua (incolla il testo)"}</button>
+      ${P.libera ? "" : `<button class="btn largo" style="margin-top:8px" data-az="vai" data-v="scheda">Schede: usane una tua o preparala per altri</button>`}
       ${P.libera || primoAvvio() ? "" : `<button class="btn largo" style="margin-top:8px" data-az="vai" data-v="partenza">Carichi di partenza</button>`}
       <button class="btn largo" style="margin-top:8px" data-az="vai" data-v="drive">Invio automatico a Drive${S.imp.driveUrl ? " ✓" : ""}</button>
       <button class="btn largo" style="margin-top:8px" data-az="vai" data-v="assistente">Assistente (OpenRouter o Gemini)</button>
@@ -1013,47 +1030,127 @@
   // ================= SCHEDA PROPRIA =================
   // Si incolla il testo, l'app lo legge (scheda.js), si controlla riga per riga e si salva in imp.scheda.
   const ESEMPIO = "Giorno A\nSquat 3x8 40kg\nPanca manubri 3x8-10 14kg\nLat machine 3x12 35kg\n\nGiorno B\nStacco rumeno 3x8 40kg\nMilitary press manubri 3x10 8kg\nPlank 3x30 sec";
+  const PULS_PDF = (cls, t) => `<label class="btn ${cls} largo" style="position:relative">${t}<input type="file" accept="application/pdf,.pdf" data-campo="schedaPdf" aria-label="${t}" style="position:absolute;inset:0;opacity:0"></label>`;
+  // Chrome avvisa quando l'app si può installare: il pulsante evita di cercare nel menu
+  const cartaInstalla = () => S.installa ? `<div class="card"><b>Tienila sul telefono</b><p class="tenue" style="font-size:14px">Si apre come un'app, anche senza rete.</p><button class="btn largo" data-az="installa">Installa l'app</button></div>` : "";
   function vBenvenuto() {
-    vista.innerHTML = `<h1>Benvenuto in Work-out</h1><p class="tenue">Due passi e sei pronto. I dati restano su questo telefono.</p>
-      <div class="card"><b>1. La tua scheda</b><p class="tenue" style="font-size:14px">Incolla il testo della tua scheda: esercizi, serie, ripetizioni e pesi si compilano da soli.</p>
-      <button class="btn prim largo" data-az="vai" data-v="scheda">Incolla la scheda</button></div>
-      <div class="card"><b>2. Salvataggio sul tuo Google Drive${S.imp.driveUrl ? " ✓" : ""}</b><p class="tenue" style="font-size:14px">Si prepara una volta dal computer, circa 5 minuti. Puoi farlo anche dopo: le sedute già fatte partono tutte insieme.</p>
-      <button class="btn largo" data-az="vai" data-v="drive">Collega Drive</button></div>
-      <div class="card"><b>Hai già usato Work-out?</b><p class="tenue" style="font-size:14px">Riprendi tutto dal file di backup.</p>
-      <label class="btn largo" style="position:relative">Importa backup<input type="file" accept=".json,.txt,application/json,text/plain" data-campo="importa" style="position:absolute;inset:0;opacity:0"></label></div>`;
+    vista.innerHTML = `<h1>Benvenuto in Work-out</h1><p class="tenue">Carica la scheda e sei pronto.</p>
+      <div class="card"><b>La tua scheda</b><p class="tenue" style="font-size:14px">Esercizi, serie e ripetizioni si compilano da soli.</p>
+      ${PULS_PDF("prim", "Carica il PDF")}
+      <button class="btn largo" style="margin-top:8px" data-az="vai" data-v="scheda">Altri modi: testo, link o esercizi a scelta</button></div>
+      ${cartaInstalla()}
+      <div class="card"><b>Dove finiscono gli allenamenti</b><p class="tenue" style="font-size:14px">Si salvano da soli sul telefono. A fine allenamento tocchi <b>Salva su Google Drive</b> e scegli la tua cartella.</p></div>
+      <div class="card"><b>Hai già usato Work-out?</b><p class="tenue" style="font-size:14px">Riprendi tutto dall'ultimo file salvato su Drive.</p>
+      <label class="btn largo" style="position:relative">Riprendi da un file<input type="file" accept=".json,.txt,application/json,text/plain" data-campo="importa" style="position:absolute;inset:0;opacity:0"></label></div>`;
+  }
+  // link con la scheda dentro (#s=...): si vede l'anteprima, niente cambia finché non si salva
+  async function apriLink(testo) {
+    const r = await X.daLink(K, testo);
+    if (!r) { toast("Il link della scheda è incompleto: fattelo rimandare.", 5000); return false; }
+    chiudiEditor(); Object.assign(S, { schedaLetta: r, schedaNuova: true, riepilogo: null }); vai("scheda"); return true;
+  }
+  // il lettore di PDF pesa 1,8 MB: si scarica solo quando serve
+  async function leggiPdf(file) {
+    toast("Leggo il PDF…");
+    try {
+      const L = await import("./pdf/pdf.min.mjs");
+      L.GlobalWorkerOptions.workerSrc = "./pdf/pdf.worker.min.mjs";
+      const doc = await L.getDocument({ data: new Uint8Array(await file.arrayBuffer()), isEvalSupported: false }).promise;
+      const pagine = [];
+      for (let i = 1; i <= Math.min(doc.numPages, 20); i++) {
+        const p = await doc.getPage(i), H = p.getViewport({ scale: 1 }).height;
+        pagine.push((await p.getTextContent()).items.filter(x => x.str).map(x => ({ s: x.str, x: x.transform[4], y: H - x.transform[5], w: x.width, h: Math.abs(x.transform[3]) })));
+      }
+      doc.destroy();
+      const t = X.daPdf(pagine), r = X.analizza(K, t);
+      chiudiEditor(); S.schedaTesto = t; S.schedaNuova = true; S.schedaLetta = r.giorni.length ? r : null;
+      vai("scheda");
+      if (!r.giorni.length) toast(t ? "Non riconosco gli esercizi: sistema il testo e tocca Leggi." : "Il PDF è un'immagine: copia il testo con Google Lens e incollalo qui.", 6000);
+    } catch (e) { toast(navigator.onLine === false ? "Per leggere il PDF serve la rete la prima volta." : "Non riesco ad aprire il PDF: incolla il testo.", 5000); }
+  }
+  async function condividiScheda(scheda) {
+    const url = location.origin + location.pathname + "#s=" + await X.inLink(scheda);
+    try { if (navigator.share) return await navigator.share({ title: "Scheda Work-out", url }); await navigator.clipboard.writeText(url); toast("Link copiato."); }
+    catch (e) { if (e.name !== "AbortError") toast("Non riesco a condividere il link."); }
   }
   function vScheda() {
-    let h = `<p><a href="#" data-az="vai" data-v="${primoAvvio() ? "oggi" : "altro"}">← Indietro</a></p><h1>La tua scheda</h1>`;
     const r = S.schedaLetta;
-    if (!r) {
-      const t = S.schedaTesto != null ? S.schedaTesto : S.imp.scheda ? X.testo(K, S.imp.scheda) : "";
-      h += `<p class="tenue" style="font-size:14px">Una riga per esercizio, con serie x ripetizioni e, se lo sai, il peso. Una riga vuota o "Giorno B" separa i giorni (massimo 7). Se hai la scheda su carta o in PDF, copia il testo con Google Lens.</p>
-        <textarea data-campo="schedaTesto" id="schedaTesto" style="min-height:280px" placeholder="${esc(ESEMPIO)}">${esc(t)}</textarea>
-        <button class="btn prim largo" style="margin-top:8px" data-az="leggiScheda">Leggi la scheda</button>
-        ${S.imp.scheda && !S.imp.nuovoUtente ? `<button class="btn piccolo" style="margin-top:14px" data-az="programmaIncluso">Torna al programma incluso</button>` : ""}`;
-      vista.innerHTML = h; return;
-    }
-    const dubbi = r.giorni.reduce((a, g) => a + g.esercizi.filter(x => !x.certo).length, 0);
-    h += `<p class="tenue" style="font-size:14px">Controlla e correggi, poi salva. Il peso vale per la prima volta: dopo l'app parte da quello che hai fatto. Vuoto = te lo chiede in palestra.</p>`;
-    if (dubbi) h += `<div class="avviso">${dubbi === 1 ? "Un esercizio" : dubbi + " esercizi"} da controllare, segnati con ⚠.</div>`;
-    if (r.saltate.length) h += `<div class="avviso errore">Righe non lette: ${r.saltate.map(x => "«" + esc(x) + "»").join(", ")}. Se sono esercizi, aggiungi le serie (es. 3x10) nel testo.</div>`;
-    r.giorni.forEach((g, i) => {
-      h += `<div class="card"><div class="fila" style="flex-wrap:nowrap"><b style="font-size:20px">${X.LETTERE[i]}</b><input data-campo="giornoNome" data-g="${i}" value="${esc(g.nome)}" placeholder="Nome del giorno" aria-label="Nome del giorno ${X.LETTERE[i]}"></div>`;
-      g.esercizi.forEach((x, j) => {
-        const d = `data-campo="riga" data-g="${i}" data-j="${j}"`;
-        const altri = x.opzioni.map(k => K.tutti().find(e => e.chiave === k)).filter(Boolean);
-        h += `<div style="border-top:1px solid var(--riga);margin-top:12px;padding-top:10px"><div class="tenue3" style="margin-bottom:4px">${x.certo ? "" : "⚠ "}${esc(x.testo)}</div>
-          <select ${d} data-k="chiave" aria-label="Esercizio">${altri.map(e => `<option value="${esc(e.chiave)}" ${e.chiave === x.chiave ? "selected" : ""}>${esc(e.nome)}</option>`).join("")}<option value="" ${x.chiave ? "" : "selected"}>«${esc(x.nome)}» (nome mio)</option></select>
-          <div class="fila" style="flex-wrap:nowrap;margin-top:6px"><input ${d} data-k="serie" inputmode="numeric" value="${x.serie}" aria-label="Serie"><span class="tenue3">×</span><input ${d} data-k="range" value="${x.range[0] === x.range[1] ? x.range[0] : x.range.join("-")}" aria-label="Ripetizioni"><input ${d} data-k="kg" inputmode="decimal" value="${x.kg == null ? "" : kg(x.kg)}" placeholder="kg" aria-label="Peso in kg"><button class="btn piccolo" data-az="togliRiga" data-g="${i}" data-j="${j}" aria-label="Togli ${esc(x.nome)}">✕</button></div></div>`;
-      });
-      h += `</div>`;
-    });
-    h += `<button class="btn prim largo" style="margin-top:10px" data-az="salvaScheda">Salva e usa questa scheda</button>
-      <button class="btn largo" style="margin-top:8px" data-az="schedaTesto">Torna al testo</button>`;
+    let h = `<p><a href="#" data-az="${r ? "chiudiEditor" : "vai"}" data-v="${primoAvvio() ? "oggi" : "altro"}">← ${r ? "Annulla" : "Indietro"}</a></p><h1>${r || P.libera ? "La tua scheda" : "Schede"}</h1>`;
+    if (r) { vista.innerHTML = h + editorScheda(r); return; }
+    const t = S.schedaTesto != null ? S.schedaTesto : S.imp.scheda ? X.testo(K, S.imp.scheda) : "";
+    if (!P.libera && !primoAvvio()) h += `<p class="tenue" style="font-size:14px">Puoi preparare una scheda per un'altra persona e mandarla con un link: il tuo programma resta com'è finché non tocchi «Salva e usa».</p>`;
+    if (S.imp.scheda) h += `<button class="btn prim largo" data-az="modificaScheda">Modifica esercizi (a mano o con l'AI)</button><div style="height:8px"></div>`;
+    h += PULS_PDF(S.imp.scheda ? "" : "prim", S.imp.scheda ? "Carica una nuova scheda (PDF)" : "Carica il PDF");
+    h += `<button class="btn largo" style="margin-top:8px" data-az="schedaVuota">Creane una scegliendo gli esercizi</button>
+      ${S.imp.scheda ? `<button class="btn largo" style="margin-top:8px" data-az="condividiScheda">Condividi questa scheda con un link</button>` : ""}
+      <details class="card" ${S.imp.scheda ? "" : "open"}><summary>Testo o link</summary><p class="tenue" style="font-size:14px">Una riga per esercizio, con serie x ripetizioni e, se lo sai, il peso. Una riga vuota o "Giorno B" separa i giorni (massimo 7). Se è su carta, copia il testo con Google Lens. Va bene anche un link ricevuto.</p>
+        <textarea data-campo="schedaTesto" id="schedaTesto" style="min-height:220px" placeholder="${esc(ESEMPIO)}">${esc(t)}</textarea>
+        <button class="btn largo" style="margin-top:8px" data-az="leggiScheda">Leggi la scheda</button></details>
+      ${S.imp.scheda && !S.imp.nuovoUtente ? `<button class="btn piccolo" style="margin-top:14px" data-az="programmaIncluso">Torna al programma incluso</button>` : ""}`;
     vista.innerHTML = h;
   }
-  function leggiScheda() {
+  function editorScheda(r) {
+    const dubbi = r.giorni.reduce((a, g) => a + g.esercizi.filter(x => !x.certo).length, 0);
+    const azioni = `<button class="btn prim largo" data-az="salvaScheda">Salva e usa questa scheda</button>
+      <button class="btn largo" style="margin-top:8px" data-az="mandaScheda">Manda come link, senza usarla qui</button>`;
+    let h = azioni + `<p class="tenue" style="font-size:14px;margin-top:10px">Il peso vale per la prima volta: dopo l'app parte da quello che hai fatto. Vuoto = te lo chiede in palestra.</p>`;
+    if (S.schedaDiff) {
+      const d = S.schedaDiff, li = (t, l) => l.length ? `<b>${t}</b><br>${l.map(esc).join("<br>")}<br>` : "";
+      h += `<div class="avviso">${d.tolti.length || d.aggiunti.length ? li("Tolti o cambiati", d.tolti) + li("Nuovi", d.aggiunti) : "L'AI non ha cambiato niente: prova a scrivere la richiesta in un altro modo."}${S.schedaPrima ? `<button class="btn piccolo" style="margin-top:6px" data-az="annullaAI">Annulla la modifica dell'AI</button>` : ""}</div>`;
+    }
+    h += `<div class="card"><b>Modifica con l'AI</b>${chiaveAttiva() ? `<textarea id="richiestaAI" data-campo="richiestaAI" style="min-height:64px;margin-top:8px" placeholder="es. togli la leg press e metti un esercizio per i glutei; nel giorno 2 passa tutto a 4 serie">${esc(S.richiestaAI || "")}</textarea>
+      <button class="btn largo" style="margin-top:8px" data-az="chiediAI" ${S.aiInCorso ? "disabled" : ""}>${S.aiInCorso ? "Ci sto lavorando…" : "Proponi la modifica"}</button>`
+      : `<p class="tenue" style="font-size:14px">Serve una chiave AI su questo telefono (<a href="#" data-az="vai" data-v="assistente">Assistente</a>). Senza, modifica qui sotto, oppure fatti mandare la scheda aggiornata con un link.</p>`}</div>`;
+    if (r.riscaldamento || r.scadenza) h += `<p class="tenue" style="font-size:14px">${[r.riscaldamento ? "Riscaldamento: " + esc(r.riscaldamento) : "", r.scadenza ? "Scade il " + X.dataLunga(r.scadenza) : ""].filter(Boolean).join(" · ")}</p>`;
+    if (dubbi) h += `<div class="avviso">${dubbi === 1 ? "Un esercizio" : dubbi + " esercizi"} da controllare, segnati con ⚠.</div>`;
+    if (r.saltate.length) h += `<div class="avviso errore">Righe non lette: ${r.saltate.map(x => "«" + esc(x) + "»").join(", ")}. Se sono esercizi, aggiungili sotto.</div>`;
+    r.giorni.forEach((g, i) => {
+      h += `<div class="card"><div class="fila" style="flex-wrap:nowrap"><b style="font-size:20px">${X.LETTERE[i]}</b><input data-campo="giornoNome" data-g="${i}" value="${esc(g.nome)}" placeholder="Nome del giorno" aria-label="Nome del giorno ${X.LETTERE[i]}">${g.esercizi.length ? "" : `<button class="btn piccolo" data-az="togliGiorno" data-g="${i}" aria-label="Togli il giorno">✕</button>`}</div>`;
+      g.esercizi.forEach((x, j) => {
+        const d = `data-campo="riga" data-g="${i}" data-j="${j}"`, b = `data-g="${i}" data-j="${j}"`;
+        const altri = x.opzioni.map(k => K.tutti().find(e => e.chiave === k)).filter(Boolean);
+        h += `<div style="border-top:1px solid var(--riga);margin-top:12px;padding-top:10px"><div class="fila" style="flex-wrap:nowrap;margin-bottom:4px"><div class="tenue3 cresci">${x.certo ? "" : "⚠ "}${esc(x.testo)}${x.nota ? ` <span style="color:var(--tx2)">· ${esc(x.nota)}</span>` : ""}</div>
+          ${j ? `<button class="btn piccolo" data-az="suRiga" ${b} aria-label="Sposta su ${esc(x.nome)}">↑</button>` : ""}<button class="btn piccolo" data-az="togliRiga" ${b} aria-label="Togli ${esc(x.nome)}">✕</button></div>
+          <select ${d} data-k="chiave" aria-label="Esercizio">${altri.map(e => `<option value="${esc(e.chiave)}" ${e.chiave === x.chiave ? "selected" : ""}>${esc(e.nome)}</option>`).join("")}<option value="" ${x.chiave ? "" : "selected"}>«${esc(x.mio || x.nome)}» (nome mio)</option></select>
+          <div class="griglia3"><label>Serie<input ${d} data-k="serie" inputmode="numeric" value="${x.serie}"></label><label>Ripetizioni<input ${d} data-k="range" value="${x.range[0] === x.range[1] ? x.range[0] : x.range.join("-")}"></label><label>Peso kg<input ${d} data-k="kg" inputmode="decimal" value="${x.kg == null ? "" : kg(x.kg)}" placeholder="?"></label></div></div>`;
+      });
+      if (S.aggiungi === i) h += `<div style="border-top:1px solid var(--riga);margin-top:12px;padding-top:10px"><input id="cercaSch" value="${esc(S.cercaSch || "")}" placeholder="Cerca: nome, muscolo o attrezzo" autocomplete="off" aria-label="Cerca un esercizio">
+        <div class="rir pront" style="flex-wrap:wrap;margin-top:6px">${["petto", "schiena", "spalle", "bicipiti", "tricipiti", "gambe", "glutei", "addome"].map(q => `<button class="${S.cercaSch === q ? "si" : ""}" data-az="chipSch" data-q="${q}">${q}</button>`).join("")}</div>
+        <div id="risSch" style="max-height:50vh;overflow-y:auto">${rosaEsercizi()}</div><button class="btn piccolo largo" style="margin-top:8px" data-az="aggiungiEs" data-g="${i}">Chiudi</button></div>`;
+      else if (g.esercizi.length < 30) h += `<button class="btn largo" style="margin-top:12px" data-az="aggiungiEs" data-g="${i}">+ Aggiungi esercizio</button>`;
+      h += `</div>`;
+    });
+    if (r.giorni.length < X.LETTERE.length) h += `<button class="btn largo" style="margin:8px 0 14px" data-az="aggiungiGiorno">+ Aggiungi un giorno</button>`;
+    return h + azioni;
+  }
+  // la rosa: tutto il catalogo, filtrato da quello che si scrive
+  function rosaEsercizi() {
+    const q = (S.cercaSch || "").trim(), l = (q ? K.cerca(q).risultati : K.tutti().slice().sort((a, b) => a.nome.localeCompare(b.nome)));
+    return l.map(e => `<button class="btn piccolo largo" style="margin-top:6px;justify-content:flex-start;text-align:left;min-height:48px" data-az="scegliSch" data-k="${esc(e.chiave)}"><span><b>${esc(e.nome)}</b><br><small>${esc(e.primari.map(m => K.MUSCOLI[m][0]).join(", "))}</small></span></button>`).join("")
+      + (q ? `<button class="btn piccolo largo" style="margin-top:8px" data-az="scegliSch" data-k="">Usa «${esc(q)}» come esercizio nuovo</button>` : "");
+  }
+  function chiudiEditor() { Object.assign(S, { schedaLetta: null, schedaTesto: null, schedaNuova: false, schedaDiff: null, schedaPrima: null, aggiungi: null, cercaSch: "", richiestaAI: "" }); }
+  const pulita = r => ({ scadenza: r.scadenza, riscaldamento: r.riscaldamento, giorni: r.giorni.filter(g => g.esercizi.length).map(g => ({ nome: g.nome, esercizi: g.esercizi.map(({ nome, chiave, serie, range, kg, perLato, nota }) => ({ nome, chiave, serie, range, kg, perLato, nota })) })) });
+  async function chiediAI() {
+    const q = ($("#richiestaAI").value || "").trim(), prima = S.schedaLetta;
+    if (!q) return toast("Scrivi cosa vuoi cambiare.");
+    if (S.aiInCorso) return;
+    S.richiestaAI = q; S.aiInCorso = true; render();
+    try {
+      const gem = fornitore() === "gemini";
+      const e = await A.invia({ fornitore: fornitore(), chiave: chiaveAttiva(), modello: gem ? S.imp.modello || IMP0.modello : S.imp.modelloOR || IMP0.modelloOR, sistema: X.istruzioniAI(K), messaggi: [{ ruolo: "user", testo: `Scheda:\n${X.testo(K, prima)}\n\nRichiesta: ${q}` }] });
+      if (e.costo != null) { const mese = oggi().slice(0, 7), sp = S.imp.spesaMese && S.imp.spesaMese.mese === mese ? S.imp.spesaMese : { mese, usd: 0, n: 0 }; S.imp.spesaMese = { mese, usd: sp.usd + e.costo, n: sp.n + 1 }; await salvaImp(); }
+      // se nel frattempo l'editor è stato chiuso o cambiato, la risposta non lo sovrascrive
+      if (S.schedaLetta !== prima) return;
+      const r = X.daAI(K, e.testo, prima);
+      if (!r || e.fine === "length") toast("L'AI non ha risposto con una scheda completa: riprova o modifica a mano.", 5000);
+      else Object.assign(S, { schedaPrima: prima, schedaLetta: r, schedaDiff: X.differenze(prima, r), richiestaAI: "", aggiungi: null });
+    } catch (e) { toast(e.message || String(e), 6000); }
+    finally { S.aiInCorso = false; if (S.vista === "scheda") { render(); window.scrollTo(0, 0); } }
+  }
+  async function leggiScheda() {
     const t = $("#schedaTesto").value;
+    if (/#s=/.test(t)) return apriLink(t);
     S.schedaTesto = t;
     const r = X.analizza(K, t);
     if (!r.giorni.length) return toast("Non trovo esercizi: scrivi almeno una riga come «Squat 3x8 40kg».", 4000);
@@ -1062,11 +1159,12 @@
   async function salvaScheda() {
     if (S.bozza) return toast("Prima chiudi la seduta in corso.");
     const r = S.schedaLetta;
-    if (!r || !r.giorni.length) return toast("La scheda è vuota.");
+    if (!r || !r.giorni.some(g => g.esercizi.length)) return toast("La scheda è vuota: aggiungi almeno un esercizio.");
     if (!S.imp.scheda && !primoAvvio() && !confirm("La tua scheda prende il posto del programma incluso. Le sedute fatte restano e puoi tornare indietro da Altro. Confermi?")) return;
-    S.imp.scheda = { creata: (S.imp.scheda && S.imp.scheda.creata) || oggi(), giorni: r.giorni.map(g => ({ nome: g.nome, esercizi: g.esercizi.map(({ nome, chiave, serie, range, kg, perLato, nota }) => ({ nome, chiave, serie, range, kg, perLato, nota })) })) };
+    // scheda nuova: si riparte dal primo giorno; una correzione invece non sposta la rotazione
+    S.imp.scheda = { creata: (!S.schedaNuova && S.imp.scheda && S.imp.scheda.creata) || oggi(), ...pulita(r) };
     await salvaImp(); attivaProgramma();
-    S.schedaLetta = null; S.schedaTesto = null;
+    chiudiEditor();
     toast("Scheda salvata ✓"); vai("oggi"); precaricaFoto();
   }
 
@@ -1183,29 +1281,33 @@
   }
 
   // ---------------- backup ----------------
+  const SEGNO = "=== Dati per ripristinare l'app: non modificare sotto questa riga ===";
   async function esporta(soloFile) {
     const foto = [];
     for (const f of await DB.tutti("foto")) foto.push({ id: f.id, data: f.data, posa: f.posa, mime: f.blob.type, b64: await A.blobBase64(f.blob) });
     const imp = senzaSegreti(S.imp);
     const dati = { app: "seduta", formato: 1, esportato: new Date().toISOString(), programma: P.versione, sedute: S.sedute, corpo: S.corpo, chat: S.chat, impostazioni: imp, foto };
-    const testo = JSON.stringify(dati);
-    const nome = `seduta-backup-${oggi()}.txt`;
+    // con la scheda propria lo stesso file si legge a occhio (sopra) e si ricarica nell'app (sotto)
+    const leggibile = P.libera ? "WORK-OUT · allenamenti al " + oggi() + "\n\n" + [...S.sedute].filter(s => !s.iniziale).sort((a, b) => (a.data < b.data ? 1 : -1)).map(s => M.testoSeduta(P, s)).join("\n\n") + "\n\n" + SEGNO + "\n" : "";
+    const testo = leggibile + JSON.stringify(dati);
+    const nome = P.libera ? `Work-out ${oggi()}.txt` : `seduta-backup-${oggi()}.txt`;
     const file = new File([testo], nome, { type: "text/plain" });
-    let fatto = false;
+    let fatto = false, scaricato = false;
     try {
       if (!soloFile && navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: nome }); fatto = true; }
     } catch (e) { if (e.name === "AbortError") return; }
     if (!fatto) {
       const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = nome; a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 5000); fatto = true;
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000); fatto = scaricato = true;
     }
-    S.imp.ultimoBackup = oggi(); await salvaImp();
-    toast("Backup creato (" + Math.round(testo.length / 1024) + " KB). Salvalo in Drive → Assistenti/Palestra/Registro.", 4000);
+    S.imp.ultimoBackup = oggi(); S.imp.daSalvare = false; await salvaImp();
+    if (P.libera) toast(scaricato ? "File scaricato in Download: caricalo su Drive." : "Copia inviata ✓", 4000);
+    else toast("Backup creato (" + Math.round(testo.length / 1024) + " KB). Salvalo in Drive → Assistenti/Palestra/Registro.", 4000);
     render();
   }
   async function importa(file) {
     let d;
-    try { d = JSON.parse(await file.text()); } catch (_) { return toast("File non valido."); }
+    try { const t = await file.text(), i = t.indexOf(SEGNO); d = JSON.parse(i < 0 ? t : t.slice(i + SEGNO.length)); } catch (_) { return toast("File non valido."); }
     if (d.app !== "seduta") return toast("Non è un backup di Work-out.");
     const n = { sedute: 0, corpo: 0, foto: 0, chat: 0 };
     for (const s of d.sedute || []) { await DB.metti("sedute", s); n.sedute++; }
@@ -1325,10 +1427,27 @@
       case "modificaSed": return modificaSeduta(el.dataset.id);
       case "eliminaSed": if (confirm("Elimino questa seduta?")) { await DB.togli("sedute", el.dataset.id); S.sedute = S.sedute.filter(s => s.id !== el.dataset.id); await segnaDrive({ tolta: el.dataset.id }); render(); sincronizzaDrive(); } return;
       case "salvaPartenza": return salvaPartenza();
+      case "condividiScheda": return condividiScheda(S.imp.scheda);
+      case "installa": { const i = S.installa; S.installa = null; if (i) { i.prompt(); await i.userChoice.catch(() => {}); } return render(); }
       case "leggiScheda": return leggiScheda();
       case "salvaScheda": return salvaScheda();
-      case "schedaTesto": S.schedaTesto = X.testo(K, S.schedaLetta); S.schedaLetta = null; return render();
-      case "togliRiga": { const g = S.schedaLetta.giorni[+el.dataset.g]; g.esercizi.splice(+el.dataset.j, 1); if (!g.esercizi.length) S.schedaLetta.giorni.splice(+el.dataset.g, 1); return render(); }
+      case "modificaScheda": chiudiEditor(); S.schedaLetta = X.perEditor(K, S.imp.scheda); render(); return window.scrollTo(0, 0);
+      case "schedaVuota": chiudiEditor(); Object.assign(S, { schedaNuova: true, schedaLetta: { giorni: [{ nome: "Giorno 1", esercizi: [] }], saltate: [] }, aggiungi: 0 }); render(); return window.scrollTo(0, 0);
+      case "chiudiEditor": chiudiEditor(); return primoAvvio() ? vai("oggi") : render();
+      case "mandaScheda": { const p = pulita(S.schedaLetta); return p.giorni.length ? condividiScheda(p) : toast("Aggiungi almeno un esercizio."); }
+      case "chiediAI": return chiediAI();
+      case "annullaAI": Object.assign(S, { schedaLetta: S.schedaPrima, schedaPrima: null, schedaDiff: null }); return render();
+      case "aggiungiGiorno": S.schedaLetta.giorni.push({ nome: "Giorno " + (S.schedaLetta.giorni.length + 1), esercizi: [] }); S.aggiungi = S.schedaLetta.giorni.length - 1; S.cercaSch = ""; return render();
+      case "togliGiorno": S.schedaLetta.giorni.splice(+el.dataset.g, 1); S.aggiungi = null; return render();
+      case "aggiungiEs": S.aggiungi = S.aggiungi === +el.dataset.g ? null : +el.dataset.g; S.cercaSch = ""; return render();
+      case "chipSch": S.cercaSch = S.cercaSch === el.dataset.q ? "" : el.dataset.q; return render();
+      case "scegliSch": {
+        const e = K.tutti().find(x => x.chiave === el.dataset.k), nome = (S.cercaSch || "").trim();
+        S.schedaLetta.giorni[S.aggiungi].esercizi.push(e ? X.dalCatalogo(e) : { testo: nome, nome, chiave: null, certo: true, opzioni: [], serie: 3, range: [8, 10], kg: null, nota: "" });
+        S.aggiungi = null; S.cercaSch = ""; toast((e ? e.nome : nome) + " aggiunto"); return render();
+      }
+      case "suRiga": { const l = S.schedaLetta.giorni[+el.dataset.g].esercizi, q = +el.dataset.j; l.splice(q - 1, 0, l.splice(q, 1)[0]); return render(); }
+      case "togliRiga": { const g = S.schedaLetta.giorni[+el.dataset.g]; g.esercizi.splice(+el.dataset.j, 1); return render(); }
       case "programmaIncluso":
         if (S.bozza) return toast("Prima chiudi la seduta in corso.");
         if (!confirm("Torno al programma incluso? Le sedute fatte restano; la tua scheda viene tolta.")) return;
@@ -1385,6 +1504,7 @@
     const el = ev.target;
     if (el.id === "domanda") { S.bozzaDomanda = el.value; el.style.height = "auto"; el.style.height = Math.min(140, el.scrollHeight) + "px"; }
     // ricerca esercizi: si aggiorna solo la lista, così la tastiera resta aperta
+    if (el.id === "cercaSch") { S.cercaSch = el.value; $("#risSch").innerHTML = rosaEsercizi(); }
     if (el.id === "cercaEs" && S.bozza) { S.cerca = el.value; const v = S.bozza.esercizi[el.dataset.id], r = $("#risCerca"); if (v && r) r.innerHTML = risultatiCerca(v); }
   });
   document.addEventListener("change", async ev => {
@@ -1425,10 +1545,12 @@
     }
     if (c === "notaSeduta") { b.nota = el.value; return salvaBozza(); }
     if (c === "notaEs") { b.esercizi[el.dataset.id].notaUtente = el.value; return salvaBozza(); }
+    if (c === "schedaPdf" && el.files[0]) { const f = el.files[0]; el.value = ""; return leggiPdf(f); }
+    if (c === "richiestaAI") { S.richiestaAI = el.value; return; }
     if (c === "schedaTesto") { S.schedaTesto = el.value; return; }
     if (c === "riga") {
       const x = S.schedaLetta.giorni[+el.dataset.g].esercizi[+el.dataset.j], k = el.dataset.k;
-      if (k === "chiave") { x.chiave = el.value || null; x.certo = true; return render(); }
+      if (k === "chiave") { if (x.mio == null) x.mio = x.nome; x.chiave = el.value || null; x.nome = x.chiave ? K.tutti().find(e => e.chiave === x.chiave).nome : x.mio; x.certo = true; return render(); }
       if (k === "serie") x.serie = Math.min(10, Math.max(1, Math.round(num(el.value)) || x.serie));
       if (k === "kg") x.kg = num(el.value);
       if (k === "range") { const v = (el.value.match(/\d+/g) || []).map(Number).filter(a => a > 0 && a < 1000); if (v.length) x.range = [Math.min(...v), Math.max(...v)]; }
@@ -1481,7 +1603,8 @@
     if (!document.hidden) sincronizzaDrive();
   });
   window.addEventListener("online", () => sincronizzaDrive());
-  window.addEventListener("hashchange", () => { const h = location.hash.slice(1); if (h && h !== S.vista) { S.vista = h; render(); } });
+  window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); S.installa = e; if (!S.bozza && S.vista === "oggi") render(); });
+  window.addEventListener("hashchange", () => { if (/^#s=/.test(location.hash)) return apriLink(location.hash); const h = location.hash.slice(1); if (h && h !== S.vista) { S.vista = h; render(); } });
 
   avvio().catch(e => { vista.innerHTML = `<div class="avviso errore">Errore all'avvio: ${esc(e.message)}</div>`; });
 })();

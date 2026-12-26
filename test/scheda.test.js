@@ -77,3 +77,61 @@ test("Drive e Andamento funzionano con la scheda propria", () => {
   assert.equal(p.dati.scheda.giorni.length, 2);
   assert.ok(A.html(A.calcola(P, M, s, [], "2026-12-29")).length > 100);
 });
+
+test("coppie: due esercizi, nota su quale viene dopo", () => {
+  const f = t => X.leggi(K, t).map(e => [e.chiave, e.serie, e.range[0]]);
+  assert.deepEqual(f("Curl +hammer curl 3x8+8"), [["curlRotazione", 3, 8], ["curlMartello", 3, 8]]);
+  assert.deepEqual(f("Crunch Crunch inverso 3x 10+10"), [["crunchTerra", 3, 10], ["crunchInverso", 3, 10]]);
+  assert.match(X.leggi(K, "Abductor + Adductor 3x15+12")[0].nota, /subito dopo fai Adductor/);
+  const uno = X.leggi(K, "Squat 3x8+8"); // non si sa dove dividere: resta uno, da controllare
+  assert.deepEqual([uno.length, uno[0].certo], [1, false]);
+});
+test("minuti, lato, numeri in coda al nome", () => {
+  assert.deepEqual([riga("Plank 2x un minuto").serie, riga("Plank 2x un minuto").range], [2, [60, 60]]);
+  assert.equal(riga("Super rowing machine 3x12 x lato").perLato, true);
+  assert.equal(riga("Alzate frontali 71 3x8").nome, "Alzate frontali");
+  assert.equal(riga("Alzate frontali 71 3x8").kg, null);
+});
+// tabella come nei PDF delle palestre: colonne, gruppo muscolare più piccolo, celle spezzate
+const o = (s, x, y, h = 9, w = s.length * 4) => ({ s, x, y, w, h });
+const PAG = [[o("SCADENZA", 200, 10, 7), o("6 marzo 2027", 200, 20, 10), o("Giorno 1", 30, 50, 16), o("#", 34, 100), o("Esercizio", 50, 100), o("Serie", 195, 100), o("Recupero", 230, 100), o("Peso", 300, 100), o("Note", 340, 100),
+  o("1", 36, 120), o("Rematore con manubrio panca", 50, 120), o("inclinata", 50, 130), o("Dorsali", 50, 140, 7), o("3x8", 199, 120), o("1", 244, 120),
+  o("2", 36, 160), o("Hip thrust", 50, 160), o("Glutei", 50, 170, 7), o("3x6(cari", 189, 160), o("co", 200, 170), o("leggero)", 189, 180), o("1", 244, 160), o("20", 304, 160)]];
+test("PDF con tabella", () => {
+  const r = X.analizza(K, X.daPdf(PAG));
+  assert.equal(r.scadenza, "2027-03-06"); assert.deepEqual(r.saltate, []);
+  assert.deepEqual(r.giorni.map(g => [g.nome, g.esercizi.map(e => [e.nome, e.serie, e.range, e.kg])]), [["Giorno 1", [["Rematore con manubrio panca inclinata", 3, [8, 8], null], ["Hip thrust", 3, [6, 6], 20]]]]);
+  assert.match(r.giorni[0].esercizi[1].nota, /carico leggero.*rec 1 min/);
+});
+test("PDF senza tabella: riga per riga", () => {
+  const r = X.analizza(K, X.daPdf([[o("Squat", 30, 10), o("3x8", 80, 10), o("Panca piana 3x10", 30, 30)]]));
+  assert.deepEqual(r.giorni[0].esercizi.map(e => e.chiave), ["squatBil", "pancaBilanciere"]);
+});
+test("link: andata e ritorno; rotti o strani non fanno danni", async () => {
+  const r = X.analizza(K, "Riscaldamento: Tappeto 10 min\n\nScadenza: 6 marzo 2027\n\nGiorno 1:\nCurl + hammer curl 3x8+8 rec 1 min\nPanca piana 3x8 42,5kg");
+  const q = await X.daLink(K, "https://x/#s=" + await X.inLink(r));
+  const f = z => [z.riscaldamento, z.scadenza, z.giorni.map(g => [g.nome, g.esercizi.map(e => [e.nome, e.chiave, e.serie, e.range, e.kg, e.nota])])];
+  assert.deepEqual(f(q), f(r));
+  assert.equal(await X.daLink(K, "#s=AAAAAAAAAAAAAAAA"), null);
+  assert.equal(await X.daLink(K, "ciao"), null);
+  const X2 = await X.daLink(K, "#s=" + await X.inLink({ giorni: [{ nome: 5, esercizi: [{ nome: "<b>", chiave: "nope", serie: 999, range: [-3, "x"], kg: "20", nota: {} }] }] }));
+  assert.deepEqual([X2.giorni[0].nome, X2.giorni[0].esercizi[0].chiave, X2.giorni[0].esercizi[0].serie, X2.giorni[0].esercizi[0].range, X2.giorni[0].esercizi[0].kg], ["", null, 10, [1, 1], null]);
+});
+test("AI: la risposta passa dal lettore, le differenze le calcola il codice", () => {
+  const prima = X.analizza(K, "Giorno 1:\nLeg press 3x8 60kg\nSuper macchina 3x10\n\nGiorno 2:\nPlank 2x un minuto");
+  prima.giorni[0].esercizi[1].chiave = "legExtension"; prima.giorni[0].esercizi[1].certo = true; // corretto a mano
+  const r = X.daAI(K, "```\nGiorno 1:\nHip thrust 3x8\nSuper macchina 3x10\n\nGiorno 2:\nPlank 2x60 sec\n```", prima);
+  assert.equal(r.giorni[0].esercizi[1].chiave, "legExtension");
+  assert.deepEqual(X.differenze(prima, r), { tolti: ["A: Leg press 3x8 60kg"], aggiunti: ["A: Hip thrust 3x8"] });
+  assert.equal(X.daAI(K, "Mi dispiace, non posso.", prima), null);
+  assert.ok(X.istruzioniAI(K).includes("Leg press"));
+});
+test("editor: riapre una scheda senza toccarla; ogni esercizio del catalogo si può aggiungere", () => {
+  const s = { creata: "2026-12-26", giorni: X.analizza(K, T).giorni }, e = X.perEditor(K, s);
+  e.giorni[0].esercizi[0].range[0] = 99;
+  assert.equal(s.giorni[0].esercizi[0].range[0], 8);
+  const tutti = K.tutti().map(X.dalCatalogo);
+  for (const x of tutti) assert.ok(x.range[0] >= 1 && x.range[1] >= x.range[0], x.nome);
+  const P7 = X.programma(K, M, { creata: "2026-12-26", giorni: [{ nome: "x", esercizi: tutti }] });
+  assert.equal(M.pianoSeduta(P7, "A", "2026-12-28", [], {}).esercizi.length, tutti.length);
+});

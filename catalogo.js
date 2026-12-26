@@ -60,6 +60,7 @@ pendulumSquat|Pendulum squat|quadricipiti|glutei|gin2|8-12|5|k|alt.pendulumSquat
 smithSquat|Squat alla Smith machine|quadricipiti glutei||gin2 sch1|6-12|5|k|alt.smithSquat|multipower
 boxSquat|Box squat con bilanciere|quadricipiti glutei|lombari|gin2 sch1|3-8|2.5|k|alt.boxSquat||squatBil*0.9
 frontSquat|Front squat|quadricipiti|glutei addome|gin2 sch1 pol1|4-8|2.5|k||squat frontale bilanciere|squatBil*0.8
+squatLibero|Squat a corpo libero|quadricipiti glutei||gin1|8-20|0|c||air squat
 gobletSquat|Goblet squat con manubrio|quadricipiti glutei|addome|gin2|8-15|2|k|alt.gobletSquat|
 legPress|Leg press|quadricipiti glutei||gin2 sch1|8-15|5|k|alt.legPress|pressa 45 macchina
 legPressUnaGamba|Leg press a una gamba|quadricipiti glutei||gin2|8-15|5|kL|alt.legPressUnaGamba|pressa monolaterale
@@ -125,6 +126,7 @@ trazioniPiedi|Rematore inverso (trazioni con i piedi a terra)|schienaAlta dorsal
 latMachine|Lat machine|dorsali|bicipiti schienaAlta|spa1|6-15|5|k|B.lat alt.latMachinePesante alt.latMachineLeggera|pulldown
 latNeutra|Lat machine presa neutra|dorsali|bicipiti|spa1|6-15|5|k|alt.latPresaNeutra|pulldown|latMachine*1
 latUnBraccio|Pulldown a un braccio al cavo alto|dorsali||spa1|10-15|2.5|kL|alt.latUnBraccioCavoAlto|lat
+pulloverManubrio|Pullover con manubrio su panca|petto dorsali|tricipiti|spa1|8-15|2|k||
 pulloverCavo|Pullover al cavo a braccia tese|dorsali||spa1|10-15|2.5|k|alt.pulloverCavo|straight arm pulldown corda
 pulleyBasso|Pulley basso presa stretta|dorsali schienaAlta|bicipiti deltPost|sch1|8-15|5|k|B.pulley D.pulleyStretto|rematore cavo seduto
 pulleyLargo|Pulley presa larga|schienaAlta dorsali|deltPost bicipiti|sch1|8-15|5|k|alt.pulleyManigliaLarga|rematore cavo
