@@ -355,7 +355,7 @@ woodchopper|Woodchopper al cavo|addome||sch1|10-15|2.5|kL||obliqui rotazione
       fatteL.add(s.seduta);
       for (const [id, es] of Object.entries(s.esercizi || {})) aggiungiSerie(fatte, di(id), M.fatte(es).length);
     }
-    for (const l of ["A", "B", "C"]) {
+    for (const l of P.libera ? Object.keys(P.sedute) : ["A", "B", "C"]) {
       const p = M.pianoSeduta(P, l, data, storico, {});
       const v = serieDiPiano(p);
       for (const m of Object.keys(v)) programma[m] = (programma[m] || 0) + v[m];

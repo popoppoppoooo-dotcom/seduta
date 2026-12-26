@@ -598,6 +598,13 @@
   function prossimaSeduta(P, storico, oggi, opz) {
     const lun = lunediDi(oggi);
     const fatteSett = storico.filter(s => s.data >= lun && s.data <= oggi && !s.iniziale).map(s => s.seduta);
+    // scheda propria (scheda.js): si va a rotazione, il giorno dopo l'ultimo fatto, senza le regole
+    // della settimana del programma incluso (tennis, bachata, D facoltativa)
+    if (P.libera) {
+      const giorni = Object.keys(P.sedute);
+      const u = storico.filter(s => !s.iniziale && s.data <= oggi && giorni.includes(s.seduta)).reduce((a, s) => (!a || s.data >= a.data ? s : a), null);
+      return { scelta: giorni[u ? (giorni.indexOf(u.seduta) + 1) % giorni.length : 0], fatte: fatteSett, avvisi: [], corta: false, senzaB: false };
+    }
     const ordine = ["A", "B", "C", "D"];
     const avvisi = [];
     const ieri = new Date(Date.parse(oggi + "T12:00:00Z") - GIORNO).toISOString().slice(0, 10);

@@ -2,7 +2,10 @@
 // copia automatica su Google Drive (drive.js + drive/Codice.gs), backup completo con "Condividi".
 (function () {
   "use strict";
-  const P = globalThis.PROGRAMMA, M = globalThis.Motore, A = globalThis.Assistente, G = globalThis.Drive, K = globalThis.Catalogo;
+  // P: il programma attivo. Quello incluso, oppure la scheda propria incollata dall'utente (scheda.js)
+  let P = globalThis.PROGRAMMA;
+  const giorniP = () => Object.keys(P.sedute);
+  const X = globalThis.Scheda, M = globalThis.Motore, A = globalThis.Assistente, G = globalThis.Drive, K = globalThis.Catalogo;
   const $ = s => document.querySelector(s);
   const vista = $("#vista");
 
@@ -88,6 +91,10 @@
     c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
     return new Promise(ok => c.toBlob(ok, "image/jpeg", q));
   }
+  function attivaProgramma() { P = S.imp.scheda ? X.programma(K, M, S.imp.scheda) : globalThis.PROGRAMMA; }
+  // telefono nuovo senza scheda: benvenuto. Il programma incluso ha i carichi di un'altra persona,
+  // quindi un utente nuovo non ci finisce mai (nemmeno se registra solo il peso).
+  const primoAvvio = () => !S.imp.scheda && !!S.imp.nuovoUtente;
   async function salvaImp() { await DB.kvMetti("imp", S.imp); }
   // storico per i calcoli: dopo "Palestra nuova" macchine e cavi ripartono da zero (lo storico vero resta)
   const sto = () => M.perPalestra(P, S.sedute, S.imp.nuovaPalestra);
@@ -154,7 +161,9 @@
     S.sedute = await DB.tutti("sedute");
     S.corpo = await DB.tutti("corpo");
     S.chat = (await DB.tutti("chat")).sort((a, b) => a.ts - b.ts);
+    if (S.imp.nuovoUtente == null) { S.imp.nuovoUtente = !S.sedute.length && !S.corpo.length && !S.bozza && !S.imp.scheda; await salvaImp(); }
     applicaTema();
+    attivaProgramma();
     sincronizzaDrive();
     try { S.alternative = await (await fetch("alternative.json")).json(); } catch (_) { S.alternative = {}; }
     if (location.hash.slice(1)) S.vista = location.hash.slice(1);
@@ -186,7 +195,7 @@
   function vai(v) { S.vista = v; history.replaceState(null, "", "#" + v); render(); window.scrollTo(0, 0); }
   function render() {
     for (const b of document.querySelectorAll("#nav button")) b.setAttribute("aria-current", String(b.dataset.vai === S.vista.split("/")[0]));
-    const f = { oggi: vOggi, corpo: vCorpo, coach: vCoach, altro: vAltro, storico: vStorico, partenza: vPartenza, assistente: vImpAssistente, aiuto: vAiuto, settimana: vSettimana, drive: vDrive, andamento: vAndamento }[S.vista.split("/")[0]] || vOggi;
+    const f = { oggi: vOggi, corpo: vCorpo, coach: vCoach, altro: vAltro, storico: vStorico, partenza: vPartenza, assistente: vImpAssistente, aiuto: vAiuto, settimana: vSettimana, scheda: vScheda, drive: vDrive, andamento: vAndamento }[S.vista.split("/")[0]] || vOggi;
     f();
   }
 
@@ -194,12 +203,13 @@
   function vOggi() {
     if (S.bozza) return vSeduta();
     if (S.riepilogo) return vRiepilogo();
+    if (primoAvvio()) return vBenvenuto();
     const d = oggi();
     const w = M.settimanaDi(P, d);
     const pr = M.prossimaSeduta(P, sto(), d, { forma: S.forma });
-    let h = `<h1>${w ? `Settimana ${w.n} · ${esc(w.blocco)}${ondaTxt(w)}` : "Fuori programma"}</h1>`;
+    let h = `<h1>${P.libera ? "La tua scheda" : w ? `Settimana ${w.n} · ${esc(w.blocco)}${ondaTxt(w)}` : "Fuori programma"}</h1>`;
     if (w) {
-      h += `<p class="tenue">${dataBreve(d)} · RIR ${w.rir[0]}${w.rir[1] !== w.rir[0] ? "-" + w.rir[1] : ""}${w.deload ? " · scarico" : ""}</p>`;
+      h += `<p class="tenue">${dataBreve(d)}${P.libera ? "" : ` · RIR ${w.rir[0]}${w.rir[1] !== w.rir[0] ? "-" + w.rir[1] : ""}${w.deload ? " · scarico" : ""}`}</p>`;
       if (w.nota) h += `<div class="avviso">${esc(w.nota)}</div>`;
     } else {
       const ultimaW = P.settimane[P.settimane.length - 1];
@@ -210,20 +220,20 @@
     if (S.sedute.length && (giorniBackup == null || giorniBackup > 7)) h += `<div class="avviso errore">Backup su Drive ${giorniBackup == null ? "mai fatto" : "di " + giorniBackup + " giorni fa"}. <a href="#" data-az="esporta">Fallo ora</a></div>`;
     if (w) {
       const domande = [["sonno", "Sonno stanotte", ["7 h +", "6-7 h", "5-6 h", "< 5 h"]], ["dolori", "Indolenzimento (muscoli di oggi)", ["nessuno", "leggero", "evidente", "forte"]], ["energia", "Energia", ["buona", "normale", "bassa", "a terra"]]];
-      const esito = { ok: "Verde: seduta normale.", giu: "Giallo, giornata no: una serie in meno per esercizio e un RIR in più. I carichi non cambiano.", rosso: "Rosso: giornata no e niente salti. Se la seduta è A o C, meglio B o D oggi." }[S.forma];
+      const esito = { ok: "Verde: seduta normale.", giu: "Giallo, giornata no: una serie in meno per esercizio e un RIR in più. I carichi non cambiano.", rosso: "Rosso: giornata no e niente salti." + (P.libera ? "" : " Se la seduta è A o C, meglio B o D oggi.") }[S.forma];
       h += `<div class="card"><span class="etich">Come stai oggi? (3 tocchi, facoltativo)</span>
         ${domande.map(([k, t, opz]) => `<div class="tenue3" style="margin-top:8px">${t}</div><div class="rir pront">${opz.map((o, i) => `<button class="${S.pront[k] === i ? "si" : ""}" data-az="pront" data-k="${k}" data-v="${i}">${o}</button>`).join("")}</div>`).join("")}
         <p class="${S.forma === "ok" ? "tenue3" : "avviso"}" style="margin-top:8px">${esito}${S.forma === "rosso" ? " Con febbre o malattia: niente seduta." : ""}</p></div>`;
       h += cartaDolori(d, pr);
-      h += `<span class="etich">Seduta</span><div class="sedute" style="margin-top:6px">${["A", "B", "C", "D"].map(l =>
-        `<button data-az="inizia" data-l="${l}" class="${pr.fatte.includes(l) ? "fatta" : ""} ${pr.scelta === l ? "consigliata" : ""}">${l}<small>${pr.fatte.includes(l) ? "fatta" : esc(P.sedute[l].nome.split(" ")[0])}</small></button>`).join("")}</div>`;
+      h += `<span class="etich">Seduta</span><div class="sedute" style="margin-top:6px">${giorniP().map(l =>
+        `<button data-az="inizia" data-l="${l}" class="${pr.fatte.includes(l) ? "fatta" : ""} ${pr.scelta === l ? "consigliata" : ""}">${l}<small>${pr.fatte.includes(l) ? "fatta" : esc(P.libera ? P.sedute[l].nome.slice(0, 14) : P.sedute[l].nome.split(" ")[0])}</small></button>`).join("")}</div>`;
       if (pr.scelta) h += `<button class="btn prim largo" style="margin-top:12px;min-height:56px;font-size:18px" data-az="inizia" data-l="${pr.scelta}">Inizia ${pr.scelta} · ${esc(P.sedute[pr.scelta].nome)}</button>`;
       else h += `<p class="tenue" style="margin-top:12px">Settimana completa. Recupera.</p>`;
-      h += `<p style="margin-top:14px"><a href="#" data-az="vai" data-v="settimana">Vedi il piano della settimana</a></p>`;
+      h += `<p style="margin-top:14px"><a href="#" data-az="vai" data-v="settimana">${P.libera ? "Vedi tutta la scheda" : "Vedi il piano della settimana"}</a></p>`;
     }
     const ult = [...S.sedute].filter(s => !s.iniziale).sort((a, b) => (a.data < b.data ? 1 : -1))[0];
     if (ult) h += `<h2>Ultima seduta</h2><pre class="testo">${esc(M.testoSeduta(P, ult))}</pre>`;
-    else if (!S.sedute.length) h += `<div class="card"><b>Primo avvio.</b> Inserisci i carichi da cui partire in <a href="#" data-az="vai" data-v="partenza">Altro → Carichi di partenza</a>, oppure importa il file preparato sul Mac in <a href="#" data-az="vai" data-v="altro">Altro → Importa</a>. Puoi anche iniziare subito: dove manca il carico l'app te lo chiede.</div>`;
+    else if (!S.sedute.length && !P.libera) h += `<div class="card"><b>Primo avvio.</b> Inserisci i carichi da cui partire in <a href="#" data-az="vai" data-v="partenza">Altro → Carichi di partenza</a>, oppure importa il file preparato sul Mac in <a href="#" data-az="vai" data-v="altro">Altro → Importa</a>. Puoi anche iniziare subito: dove manca il carico l'app te lo chiede.</div>`;
     vista.innerHTML = h;
   }
 
@@ -242,10 +252,10 @@
     if (!ds.length && ult && !S.zoneViste) h += `<p class="tenue3" style="margin-top:8px">L'ultima volta (${dataBreve(ult.data)}): ${esc(elencoDolori(ult.dolori))}. Ancora? <a href="#" data-az="zoneUltime">Sì</a> · <a href="#" data-az="zoneNo">No, passato</a></p>`;
     if (ds.length) {
       const imp = {};
-      for (const l of ["A", "B", "C", "D"]) imp[l] = K.impatto(M.pianoSeduta(P, l, d, sto(), { forma: S.forma }), ds);
-      const sc = pr.scelta, rimaste = ["A", "B", "C", "D"].filter(l => !pr.fatte.includes(l) && l !== sc);
+      for (const l of giorniP()) imp[l] = K.impatto(M.pianoSeduta(P, l, d, sto(), { forma: S.forma }), ds);
+      const sc = pr.scelta, rimaste = giorniP().filter(l => !pr.fatte.includes(l) && l !== sc);
       const meglio = rimaste.filter(l => imp[l].quota <= 0.15).sort((a, b) => imp[a].quota - imp[b].quota)[0];
-      h += `<p class="tenue3" style="margin-top:8px">Serie che caricano ${esc(elencoDolori(ds))}: ${["A", "B", "C", "D"].map(l => `${l} ${Math.round(imp[l].quota * 100)}%`).join(" · ")}</p>`;
+      h += `<p class="tenue3" style="margin-top:8px">Serie che caricano ${esc(elencoDolori(ds))}: ${giorniP().map(l => `${l} ${Math.round(imp[l].quota * 100)}%`).join(" · ")}</p>`;
       if (sc && imp[sc].quota > 0.25 && meglio) h += `<div class="avviso" style="margin-top:6px">${sc} carica molto la zona (${esc(imp[sc].nomi.slice(0, 3).join(", ").toLowerCase())}). Oggi meglio ${meglio}, e ${sc} più avanti in settimana.
         <button class="btn piccolo prim" style="margin-top:6px" data-az="inizia" data-l="${meglio}">Inizia ${meglio} · ${esc(P.sedute[meglio].nome)}</button></div>`;
       h += `<p class="tenue3" style="margin-top:6px">All'inizio della seduta ti propongo cosa sostituire o saltare, solo per oggi.</p>`;
@@ -255,12 +265,12 @@
 
   function vSettimana() {
     const d = oggi(), w = M.settimanaDi(P, d);
-    let h = `<p><a href="#" data-az="vai" data-v="oggi">← Allenamento</a></p><h1>Piano della settimana</h1>`;
+    let h = `<p><a href="#" data-az="vai" data-v="oggi">← Allenamento</a></p><h1>${P.libera ? "La tua scheda" : "Piano della settimana"}</h1>`;
     if (!w) { vista.innerHTML = h + "<p>Fuori programma.</p>"; return; }
-    h += `<p class="tenue">Settimana ${w.n} (${dataBreve(w.inizio)}) · ${esc(w.blocco)}${ondaTxt(w)}</p>`;
-    h += cartaObiettivi(d, w);
-    h += `<div class="card"><b>Giorni consigliati</b><p class="tenue" style="font-size:14px">Bachata il martedì sera, tennis il sabato. Ordine A → B → C (→ D). Mai A e C in giorni consecutivi; niente A o C il venerdì.<br>4 sedute: lun A · mer B · gio C · dom D (oppure ven D leggera).<br>3 sedute: lun A · mer B · gio C (o dom C).<br>Solo 2: C e A. L'app se ne accorge da sola quando i giorni non bastano: B salta, i tricipiti vanno in A (al posto dei polpacci) e le croci inverse in C.</p></div>`;
-    for (const l of ["A", "B", "C", "D"]) {
+    if (P.libera) h += `<p><a href="#" data-az="vai" data-v="scheda">Modifica la scheda</a></p>`;
+    else h += `<p class="tenue">Settimana ${w.n} (${dataBreve(w.inizio)}) · ${esc(w.blocco)}${ondaTxt(w)}</p>`;
+    if (!P.libera) h += cartaObiettivi(d, w) + `<div class="card"><b>Giorni consigliati</b><p class="tenue" style="font-size:14px">Bachata il martedì sera, tennis il sabato. Ordine A → B → C (→ D). Mai A e C in giorni consecutivi; niente A o C il venerdì.<br>4 sedute: lun A · mer B · gio C · dom D (oppure ven D leggera).<br>3 sedute: lun A · mer B · gio C (o dom C).<br>Solo 2: C e A. L'app se ne accorge da sola quando i giorni non bastano: B salta, i tricipiti vanno in A (al posto dei polpacci) e le croci inverse in C.</p></div>`;
+    for (const l of giorniP()) {
       const p = M.pianoSeduta(P, l, d < w.inizio ? w.inizio : d, sto(), {});
       h += `<div class="card"><b>${l} · ${esc(p.nome)}</b>${p.esercizi.map(e => `<div class="tenue" style="font-size:14px">${esc(e.def.nome)}: ${pianoBreve(e)}</div>`).join("")}</div>`;
     }
@@ -351,11 +361,11 @@
     const fatteN = Object.values(b.esercizi).reduce((n, v) => n + v.serie.filter(s => s.ok).length, 0);
     const totN = Object.values(b.esercizi).reduce((n, v) => n + (v.saltato ? 0 : v.serie.length), 0);
     let h = `<div class="fila"><h1 class="cresci">${b.seduta} · ${esc(b.nome)}</h1><span class="pill">${fatteN}/${totN}</span></div>
-      <p class="tenue">${dataBreve(b.data)} · settimana ${b.sett}${b.forma === "giu" ? " · giornata no" : b.forma === "rosso" ? " · giornata rossa" : ""}${b.dueSedute ? " · settimana da 2" : ""}${b.modifica ? " · modifica" : ""}${doloriBozza(b).length ? " · dolore: " + esc(elencoDolori(doloriBozza(b))) : ""}
+      <p class="tenue">${dataBreve(b.data)} ${P.libera ? "" : ` · settimana ${b.sett}`}${b.forma === "giu" ? " · giornata no" : b.forma === "rosso" ? " · giornata rossa" : ""}${b.dueSedute ? " · settimana da 2" : ""}${b.modifica ? " · modifica" : ""}${doloriBozza(b).length ? " · dolore: " + esc(elencoDolori(doloriBozza(b))) : ""}
       ${b.adattaAperto ? "" : ` · <a href="#" data-az="adattaApri">${doloriBozza(b).length ? "cambia" : "Fa male qualcosa?"}</a>`}</p>
       ${b.adattaAperto ? pannelloDolori(b) : ""}
       <details class="card" style="padding:10px 14px"><summary>Riscaldamento</summary><p style="font-size:14px">${esc(b.riscaldamento)}</p></details>`;
-    if (b.seduta === "C") h += `<div class="fila" style="margin:6px 0"><span class="tenue cresci" style="font-size:14px">Questa settimana fai anche D?</span>
+    if (b.seduta === "C" && !P.libera) h += `<div class="fila" style="margin:6px 0"><span class="tenue cresci" style="font-size:14px">Questa settimana fai anche D?</span>
       <button class="btn piccolo ${b.conD ? "prim" : ""}" data-az="conD" data-v="1">Sì</button><button class="btn piccolo ${!b.conD ? "prim" : ""}" data-az="conD" data-v="0">No</button></div>`;
     for (const id of b.ordine) h += cartaEsercizio(b.esercizi[id]);
     h += `<div class="card"><label class="etich" for="notaSed">Note della seduta</label><textarea id="notaSed" data-campo="notaSeduta" placeholder="Sensazioni, dolori, cose da ricordare">${esc(b.nota)}</textarea></div>
@@ -542,6 +552,10 @@
     return id;
   }
   function defDi(id) {
+    // con una scheda propria lo stesso esercizio può stare in più giorni: prima quello di oggi
+    const q = P.libera && S.bozza && P.sedute[S.bozza.seduta];
+    const e = q && q.esercizi.find(x => x.id === id);
+    if (e) return e;
     for (const l of Object.keys(P.sedute)) { const e = P.sedute[l].esercizi.find(x => x.id === id); if (e) return e; }
     return null;
   }
@@ -681,7 +695,7 @@
     const nonConf = Object.values(b.esercizi).reduce((n, v) => n + (v.saltato ? 0 : v.serie.filter(s => !s.ok).length), 0);
     if (nonConf && !confirm(`${nonConf} serie non confermate: verranno ignorate. Chiudo la seduta?`)) return;
     const dolori = doloriBozza(b);
-    const rec = { id: b.id, data: b.data, sett: b.sett, seduta: b.seduta, conD: b.conD, dueSedute: b.dueSedute || undefined, forma: b.forma, dolori: dolori.length ? dolori : undefined, nota: b.nota, durataMin: b.modifica ? b.durataMin : Math.round((Date.now() - b.inizio) / 60000), esercizi: {} };
+    const rec = { id: b.id, data: b.data, sett: b.sett, seduta: b.seduta, nomeSeduta: b.nomeSeduta || (P.libera && !b.modifica ? b.nome : undefined), conD: b.conD, dueSedute: b.dueSedute || undefined, forma: b.forma, dolori: dolori.length ? dolori : undefined, nota: b.nota, durataMin: b.modifica ? b.durataMin : Math.round((Date.now() - b.inizio) / 60000), esercizi: {} };
     for (const id of b.ordine) {
       const v = b.esercizi[id];
       const serie = v.serie.filter(s => s.ok).map(s => {
@@ -865,7 +879,8 @@
     parti.push(await caricaSapere());
     if (S.imp.profilo) parti.push("# Profilo dell'utente (privato)\n" + S.imp.profilo);
     let st = `# Situazione al ${d} (${dataBreve(d)})\n`;
-    if (w) st += `Settimana ${w.n} di ${P.settimane.length}${w.ciclo ? " (ciclo " + w.ciclo + " da 6 settimane)" : ""}, blocco ${w.blocco}${w.onda ? (w.onda === "F" ? " (settimana di forza: in B panca manubri pesante 4×5-6 per prima)" : " (settimana di ipertrofia: panca 8-10)") : ""}, RIR previsto ${w.rir.join("-")}, range accessori multiarticolari ${w.acc.join("-")}. ${w.nota || ""}\n`;
+    if (P.libera) st += "L'utente segue una scheda propria, non il programma descritto sopra: valgono solo i giorni e gli esercizi qui sotto.\n" + X.testo(K, S.imp.scheda) + "\n";
+    else if (w) st += `Settimana ${w.n} di ${P.settimane.length}${w.ciclo ? " (ciclo " + w.ciclo + " da 6 settimane)" : ""}, blocco ${w.blocco}${w.onda ? (w.onda === "F" ? " (settimana di forza: in B panca manubri pesante 4×5-6 per prima)" : " (settimana di ipertrofia: panca 8-10)") : ""}, RIR previsto ${w.rir.join("-")}, range accessori multiarticolari ${w.acc.join("-")}. ${w.nota || ""}\n`;
     st += `Sedute fatte questa settimana: ${pr.fatte.join(", ") || "nessuna"}. Prossima consigliata: ${pr.scelta || "nessuna"}. ${pr.avvisi.join(" ")}\n`;
     if (S.bozza) st += `\n## Seduta in corso (${S.bozza.seduta})\n` + S.bozza.ordine.map(id => {
       const v = S.bozza.esercizi[id];
@@ -879,7 +894,7 @@
     const recenti = S.sedute.filter(s => M.giorni(s.data, d) <= 28).sort((a, b) => (a.data < b.data ? -1 : 1));
     st += `\n## Sedute delle ultime 4 settimane (formato: kg×ripetizioni (RIR); "20×8+17,5×4" = serie divisa: 8 ripetizioni a 20 kg, poi subito 4 a 17,5 kg per arrivare all'obiettivo)\n` + (recenti.map(s => M.testoSeduta(P, s) + (s.forma === "giu" ? "\n(giornata no)" : s.forma === "rosso" ? "\n(giornata rossa: dormito male, indolenzito o senza energia)" : "")).join("\n\n") || "nessuna") + "\n";
     const pob = M.progressoObiettivi(P, S.sedute, d);
-    st += `\n## Obiettivi di dicembre: stima di oggi (serie migliore delle ultime 3 settimane)\n` + pob.map(r => `- ${r.nome}: obiettivo ${r.obiettivo.tipo === "trazioni" ? r.obiettivo.rip : kg(r.obiettivo.kg) + " × " + r.obiettivo.rip}; oggi ${r.stima == null ? "nessun dato" : r.obiettivo.tipo === "trazioni" ? "circa " + r.stima : "circa " + kg(r.stima) + " × " + r.obiettivo.rip}`).join("\n") + "\n";
+    if (pob.length) st += `\n## Obiettivi di dicembre: stima di oggi (serie migliore delle ultime 3 settimane)\n` + pob.map(r => `- ${r.nome}: obiettivo ${r.obiettivo.tipo === "trazioni" ? r.obiettivo.rip : kg(r.obiettivo.kg) + " × " + r.obiettivo.rip}; oggi ${r.stima == null ? "nessun dato" : r.obiettivo.tipo === "trazioni" ? "circa " + r.stima : "circa " + kg(r.stima) + " × " + r.obiettivo.rip}`).join("\n") + "\n";
     const sett = serieSettimanali().slice(-10);
     if (sett.length) st += `\n## Peso: media settimanale\n` + sett.map(r => `${r.l}: ${r.media.toFixed(1)} kg (${r.n} pesate)`).join("\n") + "\n";
     const mis = S.corpo.filter(x => x.misure && Object.values(x.misure).some(v => v != null)).sort((a, b) => (a.data < b.data ? -1 : 1)).slice(-6);
@@ -967,7 +982,8 @@
       ${S.imp.ultimoBackup ? `Ultimo: ${dataBreve(S.imp.ultimoBackup)}.` : "Mai fatto."}</p>
       <div class="fila"><button class="btn prim cresci" data-az="esporta">Esporta</button><button class="btn cresci" data-az="esporta" data-v="file">Scarica file</button><label class="btn cresci" style="position:relative">Importa<input type="file" accept=".json,.txt,application/json,text/plain" data-campo="importa" style="position:absolute;inset:0;opacity:0"></label></div></div>
       <button class="btn largo" style="margin-top:8px" data-az="vai" data-v="storico">Storico sedute (${S.sedute.filter(s => !s.iniziale).length})</button>
-      <button class="btn largo" style="margin-top:8px" data-az="vai" data-v="partenza">Carichi di partenza</button>
+      <button class="btn largo" style="margin-top:8px" data-az="vai" data-v="scheda">${S.imp.scheda ? "La tua scheda: modifica" : "Usa una scheda tua (incolla il testo)"}</button>
+      ${P.libera || primoAvvio() ? "" : `<button class="btn largo" style="margin-top:8px" data-az="vai" data-v="partenza">Carichi di partenza</button>`}
       <button class="btn largo" style="margin-top:8px" data-az="vai" data-v="drive">Invio automatico a Drive${S.imp.driveUrl ? " ✓" : ""}</button>
       <button class="btn largo" style="margin-top:8px" data-az="vai" data-v="assistente">Assistente (OpenRouter o Gemini)</button>
       <div class="card"><b>Palestra nuova</b><p class="tenue" style="font-size:14px">Cambi palestra (es. Melbourne)? Macchine e cavi pesano diverso da una palestra all'altra: da oggi l'app te ne fa ritrovare il carico. Bilancieri e manubri restano. Lo storico non si cancella.${S.imp.nuovaPalestra ? ` Ultimo cambio: ${dataBreve(S.imp.nuovaPalestra)}.` : ""}</p>
@@ -985,7 +1001,7 @@
     const s = S.sedute.find(x => x.id === id);
     if (!s) return;
     if (S.bozza && !confirm("C'è una seduta in corso: la sostituisco?")) return;
-    const b = { id: s.id, data: s.data, sett: s.sett, seduta: s.seduta, conD: s.conD, dueSedute: s.dueSedute, forma: s.forma || "ok", inizio: Date.now(), nota: s.nota || "", ordine: [], esercizi: {}, riscaldamento: (P.sedute[s.seduta] || {}).riscaldamento || "", nome: (P.sedute[s.seduta] || {}).nome || s.seduta, modifica: true, durataMin: s.durataMin };
+    const b = { id: s.id, data: s.data, sett: s.sett, seduta: s.seduta, conD: s.conD, dueSedute: s.dueSedute, forma: s.forma || "ok", inizio: Date.now(), nota: s.nota || "", ordine: [], esercizi: {}, riscaldamento: (P.sedute[s.seduta] || {}).riscaldamento || "", nome: s.nomeSeduta || (P.sedute[s.seduta] || {}).nome || s.seduta, nomeSeduta: s.nomeSeduta, modifica: true, durataMin: s.durataMin };
     for (const [eid, e] of Object.entries(s.esercizi)) {
       const d = defDi(eid);
       b.ordine.push(eid);
@@ -994,8 +1010,69 @@
     S.bozza = b; salvaBozza(); vai("oggi");
   }
 
+  // ================= SCHEDA PROPRIA =================
+  // Si incolla il testo, l'app lo legge (scheda.js), si controlla riga per riga e si salva in imp.scheda.
+  const ESEMPIO = "Giorno A\nSquat 3x8 40kg\nPanca manubri 3x8-10 14kg\nLat machine 3x12 35kg\n\nGiorno B\nStacco rumeno 3x8 40kg\nMilitary press manubri 3x10 8kg\nPlank 3x30 sec";
+  function vBenvenuto() {
+    vista.innerHTML = `<h1>Benvenuto in Work-out</h1><p class="tenue">Due passi e sei pronto. I dati restano su questo telefono.</p>
+      <div class="card"><b>1. La tua scheda</b><p class="tenue" style="font-size:14px">Incolla il testo della tua scheda: esercizi, serie, ripetizioni e pesi si compilano da soli.</p>
+      <button class="btn prim largo" data-az="vai" data-v="scheda">Incolla la scheda</button></div>
+      <div class="card"><b>2. Salvataggio sul tuo Google Drive${S.imp.driveUrl ? " ✓" : ""}</b><p class="tenue" style="font-size:14px">Si prepara una volta dal computer, circa 5 minuti. Puoi farlo anche dopo: le sedute già fatte partono tutte insieme.</p>
+      <button class="btn largo" data-az="vai" data-v="drive">Collega Drive</button></div>
+      <div class="card"><b>Hai già usato Work-out?</b><p class="tenue" style="font-size:14px">Riprendi tutto dal file di backup.</p>
+      <label class="btn largo" style="position:relative">Importa backup<input type="file" accept=".json,.txt,application/json,text/plain" data-campo="importa" style="position:absolute;inset:0;opacity:0"></label></div>`;
+  }
+  function vScheda() {
+    let h = `<p><a href="#" data-az="vai" data-v="${primoAvvio() ? "oggi" : "altro"}">← Indietro</a></p><h1>La tua scheda</h1>`;
+    const r = S.schedaLetta;
+    if (!r) {
+      const t = S.schedaTesto != null ? S.schedaTesto : S.imp.scheda ? X.testo(K, S.imp.scheda) : "";
+      h += `<p class="tenue" style="font-size:14px">Una riga per esercizio, con serie x ripetizioni e, se lo sai, il peso. Una riga vuota o "Giorno B" separa i giorni (massimo 7). Se hai la scheda su carta o in PDF, copia il testo con Google Lens.</p>
+        <textarea data-campo="schedaTesto" id="schedaTesto" style="min-height:280px" placeholder="${esc(ESEMPIO)}">${esc(t)}</textarea>
+        <button class="btn prim largo" style="margin-top:8px" data-az="leggiScheda">Leggi la scheda</button>
+        ${S.imp.scheda && !S.imp.nuovoUtente ? `<button class="btn piccolo" style="margin-top:14px" data-az="programmaIncluso">Torna al programma incluso</button>` : ""}`;
+      vista.innerHTML = h; return;
+    }
+    const dubbi = r.giorni.reduce((a, g) => a + g.esercizi.filter(x => !x.certo).length, 0);
+    h += `<p class="tenue" style="font-size:14px">Controlla e correggi, poi salva. Il peso vale per la prima volta: dopo l'app parte da quello che hai fatto. Vuoto = te lo chiede in palestra.</p>`;
+    if (dubbi) h += `<div class="avviso">${dubbi === 1 ? "Un esercizio" : dubbi + " esercizi"} da controllare, segnati con ⚠.</div>`;
+    if (r.saltate.length) h += `<div class="avviso errore">Righe non lette: ${r.saltate.map(x => "«" + esc(x) + "»").join(", ")}. Se sono esercizi, aggiungi le serie (es. 3x10) nel testo.</div>`;
+    r.giorni.forEach((g, i) => {
+      h += `<div class="card"><div class="fila" style="flex-wrap:nowrap"><b style="font-size:20px">${X.LETTERE[i]}</b><input data-campo="giornoNome" data-g="${i}" value="${esc(g.nome)}" placeholder="Nome del giorno" aria-label="Nome del giorno ${X.LETTERE[i]}"></div>`;
+      g.esercizi.forEach((x, j) => {
+        const d = `data-campo="riga" data-g="${i}" data-j="${j}"`;
+        const altri = x.opzioni.map(k => K.tutti().find(e => e.chiave === k)).filter(Boolean);
+        h += `<div style="border-top:1px solid var(--riga);margin-top:12px;padding-top:10px"><div class="tenue3" style="margin-bottom:4px">${x.certo ? "" : "⚠ "}${esc(x.testo)}</div>
+          <select ${d} data-k="chiave" aria-label="Esercizio">${altri.map(e => `<option value="${esc(e.chiave)}" ${e.chiave === x.chiave ? "selected" : ""}>${esc(e.nome)}</option>`).join("")}<option value="" ${x.chiave ? "" : "selected"}>«${esc(x.nome)}» (nome mio)</option></select>
+          <div class="fila" style="flex-wrap:nowrap;margin-top:6px"><input ${d} data-k="serie" inputmode="numeric" value="${x.serie}" aria-label="Serie"><span class="tenue3">×</span><input ${d} data-k="range" value="${x.range[0] === x.range[1] ? x.range[0] : x.range.join("-")}" aria-label="Ripetizioni"><input ${d} data-k="kg" inputmode="decimal" value="${x.kg == null ? "" : kg(x.kg)}" placeholder="kg" aria-label="Peso in kg"><button class="btn piccolo" data-az="togliRiga" data-g="${i}" data-j="${j}" aria-label="Togli ${esc(x.nome)}">✕</button></div></div>`;
+      });
+      h += `</div>`;
+    });
+    h += `<button class="btn prim largo" style="margin-top:10px" data-az="salvaScheda">Salva e usa questa scheda</button>
+      <button class="btn largo" style="margin-top:8px" data-az="schedaTesto">Torna al testo</button>`;
+    vista.innerHTML = h;
+  }
+  function leggiScheda() {
+    const t = $("#schedaTesto").value;
+    S.schedaTesto = t;
+    const r = X.analizza(K, t);
+    if (!r.giorni.length) return toast("Non trovo esercizi: scrivi almeno una riga come «Squat 3x8 40kg».", 4000);
+    S.schedaLetta = r; render(); window.scrollTo(0, 0);
+  }
+  async function salvaScheda() {
+    if (S.bozza) return toast("Prima chiudi la seduta in corso.");
+    const r = S.schedaLetta;
+    if (!r || !r.giorni.length) return toast("La scheda è vuota.");
+    if (!S.imp.scheda && !primoAvvio() && !confirm("La tua scheda prende il posto del programma incluso. Le sedute fatte restano e puoi tornare indietro da Altro. Confermi?")) return;
+    S.imp.scheda = { creata: (S.imp.scheda && S.imp.scheda.creata) || oggi(), giorni: r.giorni.map(g => ({ nome: g.nome, esercizi: g.esercizi.map(({ nome, chiave, serie, range, kg, perLato, nota }) => ({ nome, chiave, serie, range, kg, perLato, nota })) })) };
+    await salvaImp(); attivaProgramma();
+    S.schedaLetta = null; S.schedaTesto = null;
+    toast("Scheda salvata ✓"); vai("oggi"); precaricaFoto();
+  }
+
   // Carichi di partenza: diventano una seduta "iniziale" per lettera, datata prima della settimana 7.
   function vPartenza() {
+    if (P.libera || primoAvvio()) return vScheda();
     let h = `<p><a href="#" data-az="vai" data-v="altro">← Altro</a></p><h1>Carichi di partenza</h1>
       <p class="tenue" style="font-size:14px">L'ultima volta che hai fatto ogni esercizio (dal taccuino): carico e ripetizioni per serie, es. <code>20</code> e <code>8 8 7</code>. RIR facoltativo (dell'ultima serie). Lascia vuoto ciò che non sai: te lo chiederà in palestra.</p>`;
     for (const l of ["A", "B", "C", "D"]) {
@@ -1139,10 +1216,14 @@
       for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
       await DB.metti("foto", { id: f.id, data: f.data, posa: f.posa, blob: new Blob([u], { type: f.mime || "image/jpeg" }) }); n.foto++;
     }
+    // un backup senza scheda propria è di chi segue il programma incluso
+    const schedaB = d.scheda || (d.impostazioni && d.impostazioni.scheda);
+    if (schedaB) S.imp.scheda = schedaB; else if (n.sedute && !S.imp.scheda) S.imp.nuovoUtente = false;
+    await salvaImp(); attivaProgramma();
     if (d.impostazioni) {
       const imp = senzaSegreti(d.impostazioni);
       for (const k of Object.keys(imp)) if (imp[k] !== "" && imp[k] != null) S.imp[k] = imp[k];
-      await salvaImp(); applicaTema();
+      await salvaImp(); applicaTema(); attivaProgramma();
     }
     S.sedute = await DB.tutti("sedute"); S.corpo = await DB.tutti("corpo"); S.chat = (await DB.tutti("chat")).sort((a, b) => a.ts - b.ts);
     toast(`Importati: ${n.sedute} sedute, ${n.corpo} giorni di dati corpo, ${n.foto} foto.`, 4000);
@@ -1244,6 +1325,14 @@
       case "modificaSed": return modificaSeduta(el.dataset.id);
       case "eliminaSed": if (confirm("Elimino questa seduta?")) { await DB.togli("sedute", el.dataset.id); S.sedute = S.sedute.filter(s => s.id !== el.dataset.id); await segnaDrive({ tolta: el.dataset.id }); render(); sincronizzaDrive(); } return;
       case "salvaPartenza": return salvaPartenza();
+      case "leggiScheda": return leggiScheda();
+      case "salvaScheda": return salvaScheda();
+      case "schedaTesto": S.schedaTesto = X.testo(K, S.schedaLetta); S.schedaLetta = null; return render();
+      case "togliRiga": { const g = S.schedaLetta.giorni[+el.dataset.g]; g.esercizi.splice(+el.dataset.j, 1); if (!g.esercizi.length) S.schedaLetta.giorni.splice(+el.dataset.g, 1); return render(); }
+      case "programmaIncluso":
+        if (S.bozza) return toast("Prima chiudi la seduta in corso.");
+        if (!confirm("Torno al programma incluso? Le sedute fatte restano; la tua scheda viene tolta.")) return;
+        S.imp.scheda = null; await salvaImp(); attivaProgramma(); toast("Programma incluso attivo."); return vai("oggi");
       case "palestra":
         if (el.dataset.v === "annulla") { if (!confirm("Torno ai carichi delle macchine di prima?")) return; S.imp.nuovaPalestra = null; }
         else { if (!confirm("Da oggi macchine e cavi ripartono da zero (te li fa ritrovare). Bilancieri e manubri restano. Confermi?")) return; S.imp.nuovaPalestra = oggi(); }
@@ -1336,6 +1425,16 @@
     }
     if (c === "notaSeduta") { b.nota = el.value; return salvaBozza(); }
     if (c === "notaEs") { b.esercizi[el.dataset.id].notaUtente = el.value; return salvaBozza(); }
+    if (c === "schedaTesto") { S.schedaTesto = el.value; return; }
+    if (c === "riga") {
+      const x = S.schedaLetta.giorni[+el.dataset.g].esercizi[+el.dataset.j], k = el.dataset.k;
+      if (k === "chiave") { x.chiave = el.value || null; x.certo = true; return render(); }
+      if (k === "serie") x.serie = Math.min(10, Math.max(1, Math.round(num(el.value)) || x.serie));
+      if (k === "kg") x.kg = num(el.value);
+      if (k === "range") { const v = (el.value.match(/\d+/g) || []).map(Number).filter(a => a > 0 && a < 1000); if (v.length) x.range = [Math.min(...v), Math.max(...v)]; }
+      return;
+    }
+    if (c === "giornoNome") { S.schedaLetta.giorni[+el.dataset.g].nome = el.value.trim(); return; }
     if (c === "corpoData") { S.corpoData = el.value || oggi(); return render(); }
     if (c === "corpo") {
       const d = S.corpoData || oggi(), k = el.dataset.k;

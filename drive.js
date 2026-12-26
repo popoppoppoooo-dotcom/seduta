@@ -9,8 +9,8 @@
   const n2 = x => (x == null ? "" : Math.round(x * 100) / 100);
 
   function nomeSeduta(P, s) {
-    const l = P.sedute[s.seduta];
-    return `${s.data} ${s.seduta}${l ? " - " + l.nome : ""}`;
+    const l = s.nomeSeduta || (P.sedute[s.seduta] || {}).nome; // con una scheda propria il nome resta quello di quel giorno
+    return `${s.data} ${s.seduta}${l ? " - " + l : ""}`;
   }
   function testoFile(P, M, s) {
     const extra = [s.durataMin ? s.durataMin + " minuti" : "", s.forma === "giu" ? "giornata no" : s.forma === "rosso" ? "giornata rossa" : ""].filter(Boolean).join(" · ");
@@ -60,7 +60,7 @@
       togli: (coda.togli || []).filter(id => !vere.some(s => s.id === id)),
       fogli: { Sedute: righeSedute(P, M, vere), Serie: righeSerie(P, M, vere), Corpo: righeCorpo(corpoOrd) },
       dati: {
-        app: "seduta", formato: 1, esportato: ora || new Date().toISOString(), programma: P.versione,
+        app: "seduta", formato: 1, esportato: ora || new Date().toISOString(), programma: P.versione, scheda: P.scheda,
         sedute, corpo: corpoOrd.map(c => { const x = Object.assign({}, c); delete x.foto; return x; })
       }
     };
